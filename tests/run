@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Runs the VM tests. "make test" starts it in the test container.
 
-usage: tests/run [--jobs N] [--work DIR] [--only TEXT] [--list] IMAGE.qcow2
+usage: tests/run [--jobs N] [--work DIR] [--keep-disks] [--only TEXT] [--list] IMAGE.qcow2
 """
 import argparse
 import importlib
@@ -14,6 +14,7 @@ sys.path[:0] = [os.path.join(HERE, 'lib'), os.path.join(HERE, 'vm')]
 sys.dont_write_bytecode = True
 
 import bench  # noqa: E402
+import vm  # noqa: E402
 
 
 def main():
@@ -21,9 +22,11 @@ def main():
     parser.add_argument('image')
     parser.add_argument('--jobs', type=int, default=max(1, (os.cpu_count() or 2) // 2), help='VMs at the same time')
     parser.add_argument('--work', default=os.path.join(HERE, '.run', time.strftime('%Y%m%d-%H%M%S')))
+    parser.add_argument('--keep-disks', action='store_true', help='keep the disks of the VMs next to their logs')
     parser.add_argument('--only', default='', help='only scenarios with this text in their name')
     parser.add_argument('--list', action='store_true')
     options = parser.parse_args()
+    vm.KEEP_DISKS = options.keep_disks
     for file in sorted(os.listdir(os.path.join(HERE, 'vm'))):
         if file.endswith('.py'):
             importlib.import_module(file[:-3])

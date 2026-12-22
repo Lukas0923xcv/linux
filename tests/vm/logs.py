@@ -30,7 +30,7 @@ def wait_for_text(text, file, timeout=90):
 def log_server(t):
     """The journal goes to the log server, but only to the right one, and stays here as well."""
     vm, run = t.vm, over_ssh(t)
-    received, server_log = os.path.join(vm.dir, 'received'), os.path.join(vm.dir, 'log-server.log')
+    received, server_log = os.path.join(vm.dir, 'received'), os.path.join(vm.logs, 'log-server.log')
     for name in ('authority', 'stranger'):
         certificate(vm.dir, name, '-addext', 'basicConstraints=critical,CA:TRUE')
         certificate(vm.dir, f'{name}-server', '-CA', f'{name}.crt', '-CAkey', f'{name}.key',

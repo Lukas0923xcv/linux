@@ -14,6 +14,7 @@ import shutil
 import socket
 import struct
 import subprocess
+import tempfile
 import threading
 import time
 import uuid
@@ -23,6 +24,7 @@ OVMF_VARS = '/usr/share/OVMF/OVMF_VARS_4M.fd'
 KVM = os.access('/dev/kvm', os.R_OK | os.W_OK)
 # Emulation is several times slower than KVM.
 SLOW = 1 if KVM else 4
+KEEP_DISKS = False  # tests/run --keep-disks
 
 
 class TestError(Exception):
@@ -42,8 +44,10 @@ class VM:
                  firmware=OVMF_VARS):
         self.name, self.index, self.memory, self.cpu = name, index, memory, cpu
         self.settings, self.tpm, self.smbios = settings, tpm, list(smbios)
-        self.dir = os.path.join(workdir, name)
-        os.makedirs(self.dir)
+        # The disk and everything else that is large goes away with the test container.
+        self.logs = os.path.join(workdir, name)
+        os.makedirs(self.logs)
+        self.dir = self.logs if KEEP_DISKS else tempfile.mkdtemp(prefix='gneis-')
         # The image itself is never written to.
         self.disk = os.path.join(self.dir, 'disk.qcow2')
         sh('qemu-img', 'create', '-q', '-f', 'qcow2', '-F', 'qcow2', '-b', os.path.abspath(image), self.disk)
@@ -80,7 +84,7 @@ class VM:
             '-global', 'driver=cfi.pflash01,property=secure,value=on',
             '-drive', f'if=pflash,format=raw,unit=0,readonly=on,file={OVMF_CODE}',
             '-drive', f'if=pflash,format=raw,unit=1,file={self.vars}',
-            '-chardev', f'socket,id=serial,path={self.dir}/serial.sock,server=on,wait=off,logfile={self.dir}/serial.log,logappend=on',
+            '-chardev', f'socket,id=serial,path={self.dir}/serial.sock,server=on,wait=off,logfile={self.logs}/serial.log,logappend=on',
             '-serial', 'chardev:serial',
             '-qmp', f'unix:{self.dir}/qmp.sock,server=on,wait=off',
             '-device', 'virtio-rng-pci', '-device', 'VGA',
@@ -113,14 +117,14 @@ class VM:
                                            f'type=unixio,path={self.dir}/tpm.sock', '--terminate'],
                                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             self.wait_for_file('tpm.sock')
-        with open(os.path.join(self.dir, 'qemu.log'), 'ab') as log:
+        with open(os.path.join(self.logs, 'qemu.log'), 'ab') as log:
             self.process = subprocess.Popen(self.command(), stdin=subprocess.DEVNULL, stdout=log, stderr=log)
         self.wait_for_file('serial.sock')
         self.console = Console(os.path.join(self.dir, 'serial.sock'))
 
     def helper(self, *command):
         """Starts a service on the host side that ends together with the VM."""
-        with open(os.path.join(self.dir, os.path.basename(command[0]) + '.log'), 'ab') as log:
+        with open(os.path.join(self.logs, os.path.basename(command[0]) + '.log'), 'ab') as log:
             process = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=log, stderr=log)
         self.helpers.append(process)
         return process
@@ -132,7 +136,7 @@ class VM:
             if self.process and self.process.poll() is not None:
                 break
             time.sleep(0.05)
-        with open(os.path.join(self.dir, 'qemu.log')) as log:
+        with open(os.path.join(self.logs, 'qemu.log')) as log:
             raise TestError(f'{self.name}: {name} did not appear. {log.read()}')
 
     def qmp(self, command, **arguments):

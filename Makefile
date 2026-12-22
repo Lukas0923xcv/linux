@@ -16,10 +16,10 @@ apparmor-features:
 	scripts/apparmor-features
 
 # Boots the image from "make build" in QEMU. ONLY=text runs only the scenarios
-# with that text in their name.
+# with that text in their name. KEEP_DISKS=1 keeps the disks of the VMs, 2 GB in all.
 test:
 	scripts/container test tests/run --work /work/tests/$(shell date +%Y%m%d-%H%M%S) \
-		$(if $(ONLY),--only $(ONLY)) /work/images/gneis-vm-$(VERSION).qcow2
+		$(if $(KEEP_DISKS),--keep-disks) $(if $(ONLY),--only $(ONLY)) /work/images/gneis-vm-$(VERSION).qcow2
 
 parse:
 	scripts/build --parse
