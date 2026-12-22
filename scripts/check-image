@@ -1,0 +1,58 @@
+#!/usr/bin/env python3
+"""Checks the output of the Yocto build before an image is made from it.
+
+usage: check-image DIRECTORY
+
+PACKAGES.md has to list every package of every image, and no others.
+"""
+import argparse
+import glob
+import os
+import re
+import sys
+
+REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+
+def listed_packages():
+    """PACKAGES.md as a dictionary from image to packages. The text above a table names its images."""
+    images = {}
+    with open(os.path.join(REPO, 'PACKAGES.md'), encoding='utf-8') as f:
+        sections = f.read().split('\n## ')[1:]
+    for section in sections:
+        packages = re.findall(r'^\| ([a-z0-9]\S*) \| \S.* \|$', section, re.M)
+        for image in re.findall(r'`(gneis-\S+)`', section.split('\n|')[0]):
+            images.setdefault(image, []).extend(packages)
+    return images
+
+
+def check_packages(directory):
+    listed = listed_packages()
+    manifests = glob.glob(os.path.join(glob.escape(directory), '*-gneis-x86-64.rootfs.manifest'))
+    if not manifests:
+        yield f'no manifest in {directory}'
+    for manifest in sorted(manifests):
+        image = os.path.basename(manifest).removesuffix('-gneis-x86-64.rootfs.manifest')
+        with open(manifest, encoding='utf-8') as f:
+            installed = {line.split()[0] for line in f if line.strip()}
+        names = listed.get(image, [])
+        for name in sorted(installed.difference(names)):
+            yield f'{image}: {name} is not in PACKAGES.md'
+        for name in sorted(set(names) - installed):
+            yield f'{image}: {name} is in PACKAGES.md, but not in the image'
+        for name in sorted({name for name in names if names.count(name) > 1}):
+            yield f'{image}: {name} is in PACKAGES.md twice'
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument('directory')
+    options = parser.parse_args()
+    problems = list(check_packages(options.directory))
+    for problem in problems:
+        print(f'check-image: {problem}', file=sys.stderr)
+    return 1 if problems else 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

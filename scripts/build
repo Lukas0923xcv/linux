@@ -30,9 +30,9 @@ kas=("$(scripts/fetch-tool kas-container)" --repo-ro)
 version=$(sed -n 's/^DISTRO_VERSION = "\(.*\)"/\1/p' meta-gneis/conf/distro/gneis.conf)
 
 assemble() {
-    local image=/work/images/gneis-vm-$version
-    scripts/container tools scripts/assemble --profile vm \
-        --input /work/build/tmp/deploy/images/gneis-x86-64 --output /work/images
+    local image=/work/images/gneis-vm-$version input=/work/build/tmp/deploy/images/gneis-x86-64
+    scripts/container tools scripts/check-image "$input"
+    scripts/container tools scripts/assemble --profile vm --input "$input" --output /work/images
     # QEMU is only in the test bench, so that it need not be compiled.
     scripts/container test qemu-img convert -f raw -O qcow2 -c "$image.raw" "$image.qcow2"
     ls -l "$work/images/gneis-vm-$version".*
