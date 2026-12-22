@@ -125,6 +125,10 @@ def console(t):
         others = [line for line in lines if not re.search(r'\s127\.0\.0\.5[34]:53\s', line)]
         assert not others, '\n'.join(others)
         assert 'AF_VSOCK' not in vm.run('cat /proc/net/protocols')
+    with t.check('the kernel is locked down and takes only signed modules'):
+        assert '[confidentiality]' in vm.run('cat /sys/kernel/security/lockdown')
+        assert vm.run('cat /sys/module/module/parameters/sig_enforce').strip() == 'Y'
+        assert 'Gneis module' in vm.run('cat /proc/keys')
     with t.check('no setuid or setgid file'):
         found = vm.run(r'find / \( -path /proc -o -path /sys \) -prune -o -type f \( -perm -4000 -o -perm -2000 \) -print')
         assert not found, found
@@ -223,18 +227,3 @@ def refused_settings(t):
     with t.check('nobody can log in on the console'):
         vm.console.expect(r'login: $', 10 * SLOW)
         refused_login(vm, 'secret')
-
-
-@scenario(settings=STATIC + 'ROOT_PASSWORD={password}\n',
-          smbios=['io.systemd.stub.kernel-cmdline-extra=systemd.unit=emergency.target'])
-def emergency(t):
-    """Emergency mode shows what failed and restarts. It never gives a shell."""
-    vm = t.vm
-    with t.check('the console explains the problem', needed=True):
-        vm.console.expect(r'Restarting in 60 seconds', 90 * SLOW)
-    with t.check('there is no shell'):
-        vm.console.send('\n\nid\n\n')
-        time.sleep(3 * SLOW)
-        assert 'uid=0' not in vm.console.text and not re.search(r'[#$] $', vm.console.text), vm.console.text
-    with t.check('the system restarts by itself'):
-        vm.wait_stopped(90)

@@ -6,11 +6,13 @@ forbidden address. Needs CAP_NET_ADMIN and /dev/net/tun, and uses /dev/kvm if it
 is there.
 """
 import base64
+import codecs
 import json
 import os
 import re
 import shutil
 import socket
+import struct
 import subprocess
 import threading
 import time
@@ -36,7 +38,8 @@ def sh(*command, check=True, **options):
 
 
 class VM:
-    def __init__(self, name, index, workdir, image, settings=None, tpm=False, memory=512, cpu=None, smbios=()):
+    def __init__(self, name, index, workdir, image, settings=None, tpm=True, memory=512, cpu=None, smbios=(),
+                 firmware=OVMF_VARS):
         self.name, self.index, self.memory, self.cpu = name, index, memory, cpu
         self.settings, self.tpm, self.smbios = settings, tpm, list(smbios)
         self.dir = os.path.join(workdir, name)
@@ -45,14 +48,14 @@ class VM:
         self.disk = os.path.join(self.dir, 'disk.qcow2')
         sh('qemu-img', 'create', '-q', '-f', 'qcow2', '-F', 'qcow2', '-b', os.path.abspath(image), self.disk)
         self.vars = os.path.join(self.dir, 'vars.fd')
-        shutil.copyfile(OVMF_VARS, self.vars)
+        shutil.copyfile(firmware, self.vars)
         self.uuid = str(uuid.uuid4())
         self.tap = f'gneis{index}'
         self.mac = f'52:54:00:67:6e:{index:02x}'
         self.net, self.foreign_net = f'10.77.{index}', f'10.78.{index}'
         self.host, self.foreign, self.address = f'{self.net}.1', f'{self.foreign_net}.1', f'{self.net}.10'
         self.subnet = f'{self.net}.0/24'
-        self.process = self.swtpm = self.console = None
+        self.process = self.swtpm = self.console = self.recovery_key = None
         self.helpers = []
 
     # Network -----------------------------------------------------------------
@@ -99,6 +102,10 @@ class VM:
         return command
 
     def start(self):
+        self.process = None
+        for name in ('serial.sock', 'qmp.sock', 'tpm.sock'):  # left over from the start before
+            if os.path.exists(os.path.join(self.dir, name)):
+                os.unlink(os.path.join(self.dir, name))
         if self.tpm:
             state = os.path.join(self.dir, 'tpm')
             os.makedirs(state, exist_ok=True)
@@ -149,6 +156,64 @@ class VM:
             raise TestError(f'{self.name} is still running') from None
         self.console.close()
 
+    def restart(self, timeout=60):
+        """QEMU ends when the system restarts, so that a test can change the disk in between."""
+        self.wait_stopped(timeout)
+        if self.swtpm:
+            self.swtpm.wait(10)
+        self.start()
+
+    def new_tpm(self):
+        """The next start finds a TPM that has never seen this system."""
+        state = os.path.join(self.dir, 'tpm')
+        os.rename(state, f'{state}-{uuid.uuid4().hex[:6]}')
+
+    # The disk, while the VM is off -------------------------------------------
+
+    def read_disk(self, offset, size):
+        file = os.path.join(self.dir, 'read.raw')
+        skip, blocks = offset // 4096, (size + 4095) // 4096
+        # QEMU 8 counts the skipped blocks too. Later versions only copy more than needed.
+        sh('qemu-img', 'dd', '-f', 'qcow2', '-O', 'raw', 'bs=4096', f'skip={skip}', f'count={skip + blocks}',
+           f'if={self.disk}', f'of={file}')
+        with open(file, 'rb') as f:
+            data = f.read(size)
+        assert len(data) == size, f'{len(data)} of {size} bytes'
+        return data
+
+    def write_disk(self, offset, data):
+        file = os.path.join(self.dir, 'write.raw')
+        with open(file, 'wb') as f:
+            f.write(data)
+        sh('qemu-io', '-f', 'qcow2', '-c', f'write -s {file} {offset} {len(data)}', self.disk)
+
+    def partitions(self):
+        """The partition table: a list of label, offset and size in bytes."""
+        table = self.read_disk(0, 34 * 512)
+        assert table[512:520] == b'EFI PART', 'no partition table'
+        result = []
+        for i in range(128):
+            entry = table[1024 + i * 128:1024 + (i + 1) * 128]
+            if entry[:16] != bytes(16):
+                first, last = struct.unpack('<QQ', entry[32:48])
+                result.append((entry[56:].decode('utf-16-le').rstrip('\0'), first * 512, (last - first + 1) * 512))
+        return result
+
+    def flip_byte(self, offset):
+        block = bytearray(self.read_disk(offset // 4096 * 4096, 4096))
+        block[offset % 4096] ^= 0xff
+        self.write_disk(offset // 4096 * 4096, bytes(block))
+
+    def change_esp(self, change):
+        """Calls change() with a copy of the EFI system partition, for mtools, and writes it back."""
+        offset, size = self.partitions()[0][1:]
+        file = os.path.join(self.dir, 'esp.img')
+        with open(file, 'wb') as f:
+            f.write(self.read_disk(offset, size))
+        change(file)
+        with open(file, 'rb') as f:
+            self.write_disk(offset, f.read())
+
     def kill(self):
         if self.process and self.process.poll() is None:
             self.process.kill()
@@ -191,7 +256,12 @@ class VM:
         self.console.send('root\n')
         self.console.expect(r'Password: $', 10 * SLOW)
         self.console.send(password + '\n')
-        self.console.expect(r'\n[^\n]*# $', 20 * SLOW)
+        shown = self.console.expect(r'\n[^\n]*# $|Type its last eight characters: $', 20 * SLOW)
+        if 'eight' in shown.group():
+            # The first login shows the recovery key of the disk.
+            self.recovery_key = re.search(r'\n\s+([a-z]{8}(-[a-z]{8}){7})\r?\n', shown.string).group(1)
+            self.console.send(self.recovery_key[-8:] + '\n')
+            self.console.expect(r'\n[^\n]*# $', 20 * SLOW)
         # Neither line wrapping nor the prompt may end up in the output.
         self.console.send("stty -echo cols 500; PS1='' PS2=''; echo rea''dy\n")
         self.console.expect(r'ready\r?\n', 10 * SLOW)
@@ -216,6 +286,8 @@ class Console:
         threading.Thread(target=self.read, daemon=True).start()
 
     def read(self):
+        decoder = codecs.getincrementaldecoder('utf-8')(errors='replace')
+        rest = ''
         while True:
             try:
                 data = self.socket.recv(65536)
@@ -223,8 +295,12 @@ class Console:
                 data = b''
             with self.changed:
                 if data:
-                    # Colours and cursor movements are not part of the text.
-                    self.text += re.sub(r'\x1b(\[[0-9;?]*[a-zA-Z]|[()][A-Z0-9]|[a-zA-Z=>])', '', data.decode(errors='replace'))
+                    # Colours and cursor movements are not part of the text. One of them
+                    # can arrive in two pieces.
+                    text = rest + decoder.decode(data)
+                    cut = re.search(r'\x1b[\[()0-9;:?]*$', text)
+                    text, rest = (text[:cut.start()], cut.group()) if cut else (text, '')
+                    self.text += re.sub(r'\x1b(\[[0-9;:?]*[a-zA-Z]|[()][A-Z0-9]|[a-zA-Z=>])', '', text)
                 else:
                     self.closed = True
                 self.changed.notify_all()

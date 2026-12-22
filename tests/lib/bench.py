@@ -3,6 +3,7 @@ import concurrent.futures
 import contextlib
 import json
 import os
+import shutil
 import threading
 import time
 import traceback
@@ -73,6 +74,7 @@ class Run:
         for kind in ('ed25519', 'ecdsa', 'rsa'):
             machine.sh('ssh-keygen', '-q', '-t', kind, '-N', '', '-C', 'test', '-f', self.key(kind))
         machine.sh('ssh-keygen', '-q', '-t', 'ed25519', '-N', '', '-C', 'other', '-f', self.key('other'))
+        self.firmware = os.path.join(workdir, 'firmware-with-keys.fd')
         self.password = 'correct horse battery'
         self.password_hash = machine.sh('openssl', 'passwd', '-6', self.password).strip()
 
@@ -83,8 +85,27 @@ class Run:
         with open(self.key(name) + '.pub', encoding='ascii') as f:
             return f.read().strip()
 
+    def install_keys(self):
+        """A new VM has no Secure Boot keys. It has to install those of the image by
+        itself, and all other scenarios go on from there."""
+        bench = Bench('new_vm', 0, self)
+        vm = machine.VM('new_vm', 0, self.workdir, self.image)
+        try:
+            with bench.check('a new VM installs the Secure Boot keys and restarts', needed=True):
+                vm.network_up()
+                vm.start()
+                vm.console.expect(r'Custom Secure Boot keys successfully enrolled', 60 * machine.SLOW)
+                vm.wait_stopped(30)
+                shutil.copyfile(vm.vars, self.firmware)
+        except Stop:
+            pass
+        finally:
+            vm.kill()
+            vm.network_down()
+        return bench
+
     def one(self, index, name, function, options):
-        options = dict(options)
+        options = {'firmware': self.firmware, **options}
         start = options.pop('start', True)
         settings = options.pop('settings', None)
         bench = Bench(name, index, self)
@@ -108,9 +129,11 @@ class Run:
 
     def all(self, scenarios):
         begin = time.monotonic()
-        with concurrent.futures.ThreadPoolExecutor(self.jobs) as pool:
-            futures = [pool.submit(self.one, index, *entry) for index, entry in enumerate(scenarios, 1)]
-            benches = [future.result() for future in futures]
+        benches = [self.install_keys()]
+        if os.path.exists(self.firmware):
+            with concurrent.futures.ThreadPoolExecutor(self.jobs) as pool:
+                futures = [pool.submit(self.one, index, *entry) for index, entry in enumerate(scenarios, 1)]
+                benches += [future.result() for future in futures]
         results = [result for bench in benches for result in bench.results]
         values = {name: value for bench in benches for name, value in bench.values.items()}
         passed, failed, skipped = ([r for r in results if r['passed'] is state] for state in (True, False, None))
