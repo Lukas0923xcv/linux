@@ -24,8 +24,10 @@ IMAGE_INSTALL = "\
 IMAGE_LINGUAS = "c"
 IMAGE_LOCALES_ARCHIVE = "0"
 
-# scripts/assemble makes the file system, the boot image and the disk from it.
+# scripts/assemble makes the file system, the boot image and the disk from it,
+# together with the boot loader.
 IMAGE_FSTYPES = "tar"
+do_build[depends] += "systemd-boot:do_deploy"
 
 # Fails the build if a package has something left to do at the first boot.
 IMAGE_FEATURES = "read-only-rootfs"
