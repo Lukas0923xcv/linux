@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+# Prints the path of a pinned host tool, downloading it on first use.
+# A file whose SHA-256 differs from scripts/tools.lock is never executed.
+set -euo pipefail
+
+root=$(cd "$(dirname "$0")/.." && pwd)
+cache=${GNEIS_CACHE:-$root/.cache}/tools
+name=${1:?usage: fetch-tool NAME}
+
+read -r _ sum url member < <(awk -v n="$name" '$1 == n' "$root/scripts/tools.lock") || {
+    echo "fetch-tool: '$name' is not in scripts/tools.lock" >&2
+    exit 1
+}
+
+archive=$cache/$sum
+tool=$cache/$name-${sum:0:12}
+
+if [[ ! -x $tool ]]; then
+    mkdir -p "$cache"
+    if [[ ! -f $archive ]]; then
+        tmp=$(mktemp "$cache/.download.XXXXXX")
+        trap 'rm -f "$tmp"' EXIT
+        curl -fsSL --proto '=https' --tlsv1.2 --retry 3 -o "$tmp" "$url"
+        echo "$sum  $tmp" | sha256sum --check --quiet >&2
+        mv "$tmp" "$archive"
+    fi
+    echo "$sum  $archive" | sha256sum --check --quiet >&2
+    if [[ $member == - ]]; then
+        cp "$archive" "$tool.new"
+    else
+        tar -xOf "$archive" "$member" > "$tool.new"
+    fi
+    chmod 0755 "$tool.new"
+    mv "$tool.new" "$tool"
+fi
+printf '%s\n' "$tool"
