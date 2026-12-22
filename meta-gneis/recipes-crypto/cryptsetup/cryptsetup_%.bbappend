@@ -3,5 +3,11 @@ PACKAGECONFIG:class-target = "blkid internal-argon2 kernel_crypto keyring luks2 
 LUKS2_PBKDF = "argon2id"
 
 # systemd uses only the library.
+do_install:append:class-target() {
+	rmdir ${D}${sbindir}
+}
+
 PACKAGES =+ "libcryptsetup"
 FILES:libcryptsetup = "${libdir}/libcryptsetup${SOLIBS}"
+# Yocto does not find this library itself, because lvm2 packages it.
+RDEPENDS:libcryptsetup = "libdevmapper"
