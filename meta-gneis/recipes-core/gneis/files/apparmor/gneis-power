@@ -1,0 +1,8 @@
+# Waits for the power button and starts the shutdown.
+profile gneis-power {
+	include <gneis-base>
+	/usr/bin/{busybox,systemctl} mrix,
+	/dev/input/{,event*} r,
+	/run/systemd/{io.systemd.Manager,private} rw,
+	/usr/lib/gneis/acpi/{,**} rix,
+}

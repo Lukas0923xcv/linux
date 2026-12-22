@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+# Asks the kernel of the last build which AppArmor features it has. The profiles
+# are compiled for exactly this list, and systemd loads them only if the running
+# kernel has the same one. If a new kernel changed the list, run this and build
+# again. Without its profile no confined service starts, so the tests notice it.
+#
+#   scripts/apparmor-features [KERNEL IMAGE]
+set -euo pipefail
+
+cd "$(dirname "$0")/.."
+list=meta-gneis/recipes-core/gneis/files/apparmor-features
+version=$(sed -n 's/^DISTRO_VERSION = "\(.*\)"/\1/p' meta-gneis/conf/distro/gneis.conf)
+kernel=${1:-/work/build/tmp/deploy/images/gneis-x86-64/bzImage}
+image=${2:-/work/images/gneis-vm-$version.raw}
+
+# The kernel runs this in place of systemd. It must not contain a double quote.
+# shellcheck disable=SC2016
+program='
+list() { for i in $1/*; do printf %s\ { ${i##*/}; if [ -d $i ]; then list $i; else cat $i; fi; echo }; done; }
+mount -t sysfs sysfs /sys; mount -t securityfs securityfs /sys/kernel/security
+echo BEGIN; list /sys/kernel/security/apparmor/features; echo END; exec poweroff -ff'
+# shellcheck disable=SC2016
+found=$(scripts/container test timeout 300 bash -c '
+    accel=tcg
+    [[ ! -w /dev/kvm ]] || accel=kvm
+    qemu-system-x86_64 -nodefaults -display none -no-reboot -machine "q35,accel=$accel" -cpu max -m 512 \
+        -kernel "$1" -append "$3" -serial stdio -device virtio-scsi-pci -device scsi-hd,drive=disk \
+        -drive "if=none,id=disk,format=raw,readonly=on,file=$2" </dev/null' \
+    qemu "$kernel" "$image" \
+    "console=ttyS0 quiet root=/dev/sda2 rootfstype=erofs ro rootwait init=/bin/sh -- -c \"$program\"")
+features=$(tr -d '\r' <<<"$found" | sed -n '/^BEGIN$/,/^END$/p' | sed '1d;$d')
+if [[ $features != *'policy {'* ]]; then
+    printf 'apparmor-features: the kernel did not answer.\n%s\n' "$found" >&2
+    exit 1
+fi
+if [[ $features == "$(cat "$list")" ]]; then
+    echo "apparmor-features: nothing changed"
+else
+    printf '%s\n' "$features" >"$list"
+    echo "apparmor-features: $list is new, build again"
+fi

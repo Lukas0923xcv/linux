@@ -1,0 +1,16 @@
+# The part of sshd that talks to a client before the login. The rest of sshd
+# starts the shell of the admin, so a profile for it would not hold anybody back.
+profile sshd-auth /usr/libexec/sshd-auth flags=(attach_disconnected) {
+	include <gneis-base>
+	/usr/libexec/sshd-auth mr,
+
+	capability setgid,
+	capability setuid,
+	capability sys_chroot,
+	network inet stream,
+	network inet6 stream,
+	# The C library wants to look at the local addresses. sshd works without it.
+	deny network inet dgram,
+	deny network inet6 dgram,
+	deny network netlink raw,
+}

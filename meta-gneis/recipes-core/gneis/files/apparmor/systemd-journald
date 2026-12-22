@@ -1,0 +1,31 @@
+# Writes what every other program logs, so it has to read about all of them.
+profile systemd-journald flags=(attach_disconnected) {
+	include <gneis-base>
+	/usr/lib/systemd/systemd-journald mr,
+
+	capability chown,
+	capability dac_override,
+	capability dac_read_search,
+	capability fowner,
+	capability setgid,
+	capability setuid,
+	capability sys_admin,
+	capability sys_ptrace,
+	capability syslog,
+	network netlink raw,
+	ptrace read,
+	signal send set=exists,
+
+	/{etc,run,usr/lib}/systemd/journald.conf.d/{,**} r,
+	/dev/kmsg rw,
+	/etc/machine-id r,
+	/proc/*/{attr/current,cgroup,cmdline,comm,loginuid,sessionid,status} r,
+	/proc/1/environ r,
+	/proc/sys/kernel/hostname r,
+	/run/log/{,journal/,journal/**} rwl,
+	/run/systemd/journal/{,**} rw,
+	/run/systemd/units/{,**} r,
+	/run/udev/data/* r,
+	/sys/devices/** r,
+	/var/log/{,journal/,journal/**} rwl,
+}

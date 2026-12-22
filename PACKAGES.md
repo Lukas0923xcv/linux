@@ -20,6 +20,7 @@ In `gneis-image-vm`.
 | glibc-binary-localedata-c | The C.UTF-8 locale, so that umlauts work on the console and over SSH |
 | gneis-base | The command `gneis`, settings, firewall and units of this system |
 | kmod | Loads kernel modules when a device or a module of Gneis needs one |
+| libapparmor1 | Loads the AppArmor profiles, for systemd |
 | libblkid1 | Tells systemd what is on a partition |
 | libc6 | C library |
 | libcom-err2 | Error messages of the two e2fsprogs programs |

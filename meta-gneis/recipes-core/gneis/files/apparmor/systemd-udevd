@@ -1,0 +1,39 @@
+# Sets up devices. Reads what hardware says about itself.
+profile systemd-udevd flags=(attach_disconnected) {
+	include <gneis-base>
+	/usr/bin/udevadm mr,
+	/usr/lib/systemd/systemd-udevd mr,
+
+	capability chown,
+	capability dac_override,
+	capability fowner,
+	capability mknod,
+	capability net_admin,
+	capability sys_admin,
+	capability sys_module,
+	capability sys_rawio,
+	network netlink raw,
+	network inet dgram,
+	network unix seqpacket,
+
+	# The programs its rules start keep this profile.
+	/usr/bin/kmod mrix,
+	/usr/lib/systemd/systemd-sysctl mrix,
+	/usr/lib/udev/* mrix,
+	/usr/sbin/dmsetup mrix,
+
+	/{etc,run,usr/lib}/{modprobe,sysctl}.d/{,**} r,
+	/{etc,run,usr/lib}/systemd/network/{,**} r,
+	/{etc,run,usr/lib}/udev/{,**} r,
+	/ r,
+	/dev/{,**} rwk,
+	/proc/1/environ r,
+	/proc/{devices,modules} r,
+	owner /proc/*/oom_score_adj w,
+	/proc/sys/fs/nr_open r,
+	/proc/sys/net/** rw,
+	/run/systemd/userdb/ r,
+	/run/udev/{,**} rwkl,
+	/sys/{,**} rw,
+	/usr/lib/modules/** r,
+}

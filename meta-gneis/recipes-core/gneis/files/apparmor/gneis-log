@@ -1,0 +1,19 @@
+# Sends the journal to the log server. Reads its answers from the network.
+profile gneis-log flags=(attach_disconnected) {
+	include <gneis-base>
+	/usr/lib/systemd/systemd-journal-upload mr,
+	/etc/machine-id r,
+	/etc/ssl/{,**} r,
+
+	network inet dgram,
+	network inet stream,
+	network inet6 dgram,
+	network inet6 stream,
+
+	/{etc,run,usr/lib}/systemd/journal-upload.conf.d/{,**} r,
+	/run/credentials/gneis-log.service/* r,
+	/run/gneis/ca-certificates.crt r,
+	/run/systemd/resolve/stub-resolv.conf r,
+	/{run,var}/log/journal/{,**} r,
+	/var/lib/systemd/journal-upload/{,**} rw,
+}

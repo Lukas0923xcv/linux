@@ -5,7 +5,7 @@ SRC_URI += "file://0002-mount-setup-start-no-programs-from-run-and-dev-shm.patch
 
 # No D-Bus, no logind, no polkit: one admin, who is root, talks to systemd over
 # its private socket. What is not listed here is not compiled.
-PACKAGECONFIG = "cryptsetup efi importd journal-upload kmod link-udev-shared networkd \
+PACKAGECONFIG = "apparmor cryptsetup efi importd journal-upload kmod link-udev-shared networkd \
                  no-dns-fallback no-ntp-fallback nss openssl pni-names randomseed repart \
                  resolved seccomp serial-getty-generator set-time-epoch sysext timesyncd \
                  tpm2 xz zlib zstd"
@@ -36,7 +36,7 @@ RDEPENDS:${PN}:remove = "util-linux-agetty util-linux-fsck util-linux-swaponoff 
                          systemd-serialgetty volatile-binds"
 RDEPENDS:udev:remove = "iproute2-devlink"
 # systemd loads these libraries at run time, so the linker does not know them.
-RDEPENDS:${PN} += "libkmod libseccomp libzstd util-linux-libblkid util-linux-libmount"
+RDEPENDS:${PN} += "apparmor libkmod libseccomp libzstd util-linux-libblkid util-linux-libmount"
 
 # Not in the image, but they would still be built, with GLib, Python and QEMU.
 DEPENDS:remove = "shared-mime-info"

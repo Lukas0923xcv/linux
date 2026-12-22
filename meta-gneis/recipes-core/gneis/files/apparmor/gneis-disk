@@ -1,0 +1,30 @@
+# Creates, unlocks and closes the encrypted disk.
+profile gneis-disk flags=(attach_disconnected) {
+	include <gneis-base>
+	/usr/bin/{busybox,mountpoint,systemd-ask-password,systemd-cryptenroll,systemd-cryptsetup,systemd-repart} mrix,
+	/usr/lib/gneis/{,**} r,
+	/usr/lib/gneis/unlock rix,
+	/usr/sbin/{e2fsck,mke2fs,mkfs.ext4} mrix,
+	/etc/mke2fs.conf r,
+
+	capability sys_admin,
+	capability sys_rawio,
+	capability ipc_lock,
+	network netlink raw,
+	network alg seqpacket,
+
+	/dev/{,**} rwk,
+	/etc/machine-id r,
+	/proc/1/environ r,
+	/proc/{cpuinfo,devices,swaps} r,
+	/proc/sys/kernel/random/poolsize r,
+	/run/ r,
+	/run/cryptsetup/{,**} rwk,
+	/run/gneis/{,disk/,disk/**} rw,
+	/run/log/{,systemd/,systemd/tpm2-measure.log} rwk,
+	/run/systemd/ask-password/{,**} rw,
+	/run/systemd/tpm-rng-credited rw,
+	/run/udev/{,**} rw,
+	/sys/{,**} r,
+	/sys/devices/virtual/block/loop*/queue/discard_max_bytes w,
+}

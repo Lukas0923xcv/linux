@@ -18,6 +18,7 @@ UMask=0077
 
 # The host name is set through /proc/sys, which rules out ProtectHostname and
 # ProtectKernelTunables. All other system interfaces are closed.
+AppArmorProfile=gneis-settings
 CapabilityBoundingSet=
 IPAddressDeny=any
 LockPersonality=yes

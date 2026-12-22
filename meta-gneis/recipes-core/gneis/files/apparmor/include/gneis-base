@@ -1,0 +1,33 @@
+# What every confined program may do. Everything else is in its own profile.
+/etc/ld.so.cache r,
+/usr/lib/**.so* mr,
+/usr/lib/locale/** r,
+/usr/lib/os-release r,
+/usr/share/zoneinfo/** r,
+/etc/{group,host.conf,hosts,nsswitch.conf,passwd} r,
+
+/dev/{full,null,zero} rw,
+/dev/{random,urandom} r,
+/proc/cmdline r,
+/proc/filesystems r,
+/proc/meminfo r,
+/proc/stat r,
+/proc/sys/kernel/{cap_last_cap,osrelease,random/boot_id} r,
+/proc/sys/vm/overcommit_memory r,
+owner /proc/*/{cgroup,comm,cmdline,fd/,maps,mountinfo,stat,status} r,
+/sys/devices/system/cpu/{online,possible} r,
+/sys/kernel/mm/transparent_hugepage/hpage_pmd_size r,
+
+# Logging and telling systemd about the state of the service.
+network unix dgram,
+network unix stream,
+/run/systemd/journal/{dev-log,socket,stdout} rw,
+/run/systemd/notify w,
+/sys/fs/cgroup/system.slice/*.service/memory.pressure rw,
+
+# systemd may stop the program, the journal may look up who wrote a line.
+signal receive peer=unconfined,
+signal peer=@{profile_name},
+signal receive set=exists peer=systemd-journald,
+ptrace readby peer=unconfined,
+ptrace readby peer=systemd-journald,

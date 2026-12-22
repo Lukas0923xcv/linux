@@ -16,6 +16,7 @@ StateDirectory=gneis
 StateDirectoryMode=0700
 UMask=0077
 
+AppArmorProfile=gneis-settings
 CapabilityBoundingSet=
 IPAddressDeny=any
 LockPersonality=yes

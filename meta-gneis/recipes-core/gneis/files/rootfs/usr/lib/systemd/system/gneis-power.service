@@ -6,6 +6,7 @@ Documentation=https://git.busybox.net/busybox/tree/util-linux/acpid.c
 ExecStart=/usr/sbin/acpid -f -d -c /usr/lib/gneis/acpi
 Restart=on-failure
 
+AppArmorProfile=gneis-power
 CapabilityBoundingSet=
 DeviceAllow=char-input r
 DevicePolicy=closed

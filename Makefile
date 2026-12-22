@@ -1,5 +1,5 @@
 # Run "make hooks" once after cloning.
-.PHONY: keys build parse lint secret-scan test test-host hooks
+.PHONY: keys build apparmor-features parse lint secret-scan test test-host hooks
 
 VERSION := $(shell sed -n 's/^DISTRO_VERSION = "\(.*\)"/\1/p' meta-gneis/conf/distro/gneis.conf)
 
@@ -9,6 +9,11 @@ keys:
 
 build:
 	scripts/build
+
+# Needed after a kernel update that changed what AppArmor can do. "make test" fails
+# in that case.
+apparmor-features:
+	scripts/apparmor-features
 
 # Boots the image from "make build" in QEMU. ONLY=text runs only the scenarios
 # with that text in their name.

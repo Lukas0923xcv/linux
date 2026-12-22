@@ -1,0 +1,28 @@
+# Addresses, routes and DHCP. Reads packets from the network.
+profile systemd-networkd flags=(attach_disconnected) {
+	include <gneis-base>
+	/usr/lib/systemd/systemd-networkd mr,
+
+	capability net_admin,
+	capability net_bind_service,
+	capability net_broadcast,
+	capability net_raw,
+	network inet dgram,
+	network inet raw,
+	network inet6 dgram,
+	network inet6 raw,
+	network netlink raw,
+	network packet,
+
+	/{etc,run,usr/lib}/systemd/{network,networkd.conf.d}/{,**} r,
+	/ r,
+	/etc/machine-id r,
+	/proc/sys/kernel/hostname r,
+	/proc/sys/net/** rw,
+	/run/systemd/netif/{,**} rw,
+	/run/udev/data/* r,
+	/sys/class/net/ r,
+	/sys/devices/**/ r,
+	/sys/devices/**/{net/**,uevent} r,
+	/var/lib/systemd/network/{,**} rw,
+}

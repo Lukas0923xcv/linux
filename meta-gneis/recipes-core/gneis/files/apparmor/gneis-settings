@@ -1,0 +1,17 @@
+# Reads the settings from outside of this system and creates the SSH host key.
+profile gneis-settings {
+	include <gneis-base>
+	/usr/bin/{busybox,gneis,ssh-keygen} mrix,
+	/usr/libexec/openssh/sshd_check_keys rix,
+	/usr/sbin/sshd mrix,
+	/etc/ssh/sshd_config r,
+	/usr/lib/gneis/{,**} r,
+
+	/proc/sys/kernel/hostname rw,
+	/run/gneis/{,**} rw,
+	/run/systemd/network/{,**} rw,
+	/run/systemd/{journal-upload,resolved,timesyncd}.conf.d/{,**} rw,
+	/sys/firmware/dmi/entries/{,**} r,
+	/usr/share/ca-certificates/mozilla.crt r,
+	/var/lib/gneis/{,**} rw,
+}

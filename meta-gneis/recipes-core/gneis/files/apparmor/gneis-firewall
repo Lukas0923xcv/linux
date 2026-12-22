@@ -1,0 +1,9 @@
+# Loads the firewall rules.
+profile gneis-firewall {
+	include <gneis-base>
+	/usr/sbin/nft mr,
+	capability net_admin,
+	network netlink raw,
+	/run/gneis/firewall.d/{,*.nft} r,
+	/usr/lib/gneis/firewall.nft r,
+}

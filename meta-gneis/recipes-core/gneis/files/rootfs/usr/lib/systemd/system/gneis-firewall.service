@@ -14,6 +14,7 @@ RemainAfterExit=yes
 ExecStart=/usr/sbin/nft -f /usr/lib/gneis/firewall.nft
 ExecReload=/usr/sbin/nft -f /usr/lib/gneis/firewall.nft
 
+AppArmorProfile=gneis-firewall
 CapabilityBoundingSet=CAP_NET_ADMIN
 IPAddressDeny=any
 LockPersonality=yes
