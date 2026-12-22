@@ -1,0 +1,29 @@
+From: Gneis <gneis@localhost>
+Subject: [PATCH] mount-setup: start no programs from /run and /dev/shm
+
+/tmp and /var are mounted without the right to start programs. These two are the
+only other places where something can be written, and systemd has no setting for
+their options.
+
+Upstream-Status: Inappropriate [Gneis starts programs only from its verified root]
+---
+--- a/src/shared/mount-setup.c
++++ b/src/shared/mount-setup.c
+@@ -165,7 +165,7 @@ static const MountPoint mount_table[] = {
+                 .type = "tmpfs",
+                 .options = "mode=01777",
+                 .options_fn = usrquota_mount_option,
+-                .flags = MS_NOSUID|MS_NODEV|MS_STRICTATIME,
++                .flags = MS_NOSUID|MS_NOEXEC|MS_NODEV|MS_STRICTATIME,
+                 .mode = MNT_FATAL|MNT_IN_CONTAINER,
+         },
+         {
+@@ -192,7 +192,7 @@ static const MountPoint mount_table[] = {
+                 .where = "/run",
+                 .type = "tmpfs",
+                 .options = "mode=0755" TMPFS_LIMITS_RUN,
+-                .flags = MS_NOSUID|MS_NODEV|MS_STRICTATIME,
++                .flags = MS_NOSUID|MS_NOEXEC|MS_NODEV|MS_STRICTATIME,
+                 .mode = MNT_FATAL|MNT_IN_CONTAINER,
+         },
+         {

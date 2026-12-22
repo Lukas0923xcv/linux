@@ -1,6 +1,7 @@
 FILESEXTRAPATHS:prepend := "${THISDIR}/files:"
 
-SRC_URI += "file://unused-files"
+SRC_URI += "file://0002-mount-setup-start-no-programs-from-run-and-dev-shm.patch \
+            file://unused-files"
 
 # No D-Bus, no logind, no polkit: one admin, who is root, talks to systemd over
 # its private socket. What is not listed here is not compiled.
