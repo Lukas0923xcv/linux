@@ -31,9 +31,28 @@ KMETA_AUDIT_WERROR = "1"
 
 LINUX_VERSION_EXTENSION = "-gneis"
 
-# Without a fixed seed, structure layouts and entropy constants would differ in
-# every build.
-RANDSTRUCT_SEED = "${@__import__('hashlib').sha256(d.getVar('LINUX_VERSION').encode()).hexdigest()}"
+# The only key whose modules and module images the kernel accepts. The private
+# half never enters the build.
+GNEIS_MODULE_CERT = "${GNEIS_CERTIFICATES}/module.crt"
+do_configure[file-checksums] += "${GNEIS_MODULE_CERT}:True"
+do_configure:prepend() {
+	[ -f ${GNEIS_MODULE_CERT} ] || bbfatal "${GNEIS_MODULE_CERT} is missing. Run: make keys build"
+	install -m 0644 ${GNEIS_MODULE_CERT} ${B}/gneis-module.crt
+}
+
+# The seed decides how structures are laid out in memory. With a random one no
+# build could be repeated, so it comes from the certificate: every owner of keys
+# gets another layout, and the same one each time.
+python () {
+    import hashlib, os
+    cert = d.getVar('GNEIS_MODULE_CERT')
+    bb.parse.mark_dependency(d, cert)
+    seed = d.getVar('LINUX_VERSION').encode()
+    if os.path.exists(cert):
+        with open(cert, 'rb') as f:
+            seed += f.read()
+    d.setVar('RANDSTRUCT_SEED', hashlib.sha256(seed).hexdigest())
+}
 export RANDSTRUCT_SEED
 EXTRA_OEMAKE += "KCFLAGS=-frandom-seed=${RANDSTRUCT_SEED}"
 
