@@ -1,0 +1,46 @@
+[Unit]
+Description=Apply the settings of this system
+DefaultDependencies=no
+RequiresMountsFor=/var/lib/gneis
+After=systemd-tmpfiles-setup.service
+Before=sysinit.target network-pre.target systemd-networkd.service systemd-resolved.service systemd-timesyncd.service
+Wants=network-pre.target
+Conflicts=shutdown.target
+Before=shutdown.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/bin/gneis boot
+StateDirectory=gneis
+StateDirectoryMode=0700
+UMask=0077
+
+# The host name is set through /proc/sys, which rules out ProtectHostname and
+# ProtectKernelTunables. All other system interfaces are closed.
+CapabilityBoundingSet=
+IPAddressDeny=any
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+NoNewPrivileges=yes
+PrivateDevices=yes
+PrivateNetwork=yes
+PrivateTmp=disconnected
+ProtectClock=yes
+ProtectControlGroups=yes
+ProtectHome=yes
+ProtectKernelLogs=yes
+ProtectKernelModules=yes
+ProtectProc=invisible
+ProtectSystem=strict
+ReadWritePaths=/run
+RestrictAddressFamilies=AF_UNIX
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+
+[Install]
+WantedBy=sysinit.target

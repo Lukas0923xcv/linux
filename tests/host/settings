@@ -1,0 +1,177 @@
+#!/bin/sh
+# Table test for the settings parser. Run it with the shell of the image:
+#   busybox sh tests/host/settings
+set -u
+here=$(cd "$(dirname "$0")" && pwd)
+# shellcheck source=meta-gneis/recipes-core/gneis/files/rootfs/usr/lib/gneis/settings.sh
+. "$here/../../meta-gneis/recipes-core/gneis/files/rootfs/usr/lib/gneis/settings.sh"
+conf=$(mktemp)
+fail=0 count=0
+
+check() { # good|bad KEY VALUE
+	local want=$1 got=good
+	[ -z "$(settings_value "$2" "$3")" ] || got=bad
+	count=$((count + 1))
+	[ $got = "$want" ] || {
+		echo "FAIL  $2 '$3' is $got, wanted $want"
+		fail=1
+	}
+}
+
+file() { # good|bad DESCRIPTION, file on standard input
+	local got=good problems
+	cat >"$conf"
+	problems=$(settings_check "$conf") || got=bad
+	count=$((count + 1))
+	if [ $got != "$1" ]; then
+		echo "FAIL  $2: $got, wanted $1. $problems"
+		fail=1
+	elif [ $got = bad ] && [ -z "$problems" ]; then
+		echo "FAIL  $2: refused without a message"
+		fail=1
+	fi
+}
+
+key1='ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIJ8mXe8fZ0m0Jm3Ck0m2n2n0v0s0l0y1k3s5F7a9QwEr'
+hash6="\$6\$abcdefgh\$$(printf '%086d' 0)"
+
+for v in gneis web-1 web1.example.net A a.b.c; do check good HOSTNAME "$v"; done
+for v in -a a- .a a. a..b 'a b' 'a;b' "a\$(id)" "$(printf '%065d' 1)"; do check bad HOSTNAME "$v"; done
+for v in eth0 ens18 enp1s0f0 br-lan vlan.10; do check good INTERFACE "$v"; done
+for v in .. . -x 'a b' a/b 'a]' 0123456789abcdef '*'; do check bad INTERFACE "$v"; done
+for v in 192.0.2.10/24 10.0.0.1/8 192.0.2.10/32; do check good ADDRESS "$v"; done
+for v in 192.0.2.10 192.0.2/24 192.0.2.256/24 192.0.2.10/33 192.0.2.10/0 192.0.2.10/24/8 \
+	192.0.2.010/24 1.2.3.4.5/24 .1.2.3/24 1..2.3/24 '1.2.3.4 /24' 2001:db8::1/64 /24 1.2.3.4/; do
+	check bad ADDRESS "$v"
+done
+for v in 2001:db8::10/64 fd00::1/128 1:2:3:4:5:6:7:8/64 ::1/128; do check good ADDRESS6 "$v"; done
+for v in 2001:db8::10 2001:db8:::1/64 1::2::3/64 1:2:3/64 1:2:3:4:5:6:7:8:9/64 :1::2/64 1::2:/64 \
+	12345::/64 g::1/64 2001:db8::1/129 192.0.2.1/24 ::ffff:192.0.2.1/96; do
+	check bad ADDRESS6 "$v"
+done
+check good GATEWAY 192.0.2.1
+for v in 192.0.2.1/24 fe80::1 host; do check bad GATEWAY "$v"; done
+check good GATEWAY6 fe80::1
+check bad GATEWAY6 fe80::1%eth0
+check good DNS '192.0.2.53 2001:db8::53'
+for v in dns.example.net 192.0.2.53,192.0.2.54 '192.0.2.53#53'; do check bad DNS "$v"; done
+check good NTP 'ntp.metas.ch 192.0.2.123'
+check bad NTP 'ntp.metas.ch;id'
+check good SSH on
+check good SSH off
+for v in yes ON 1; do check bad SSH "$v"; done
+for v in 192.0.2.0/24 10.0.0.0/8 192.0.2.7/32 192.0.2.128/25 2001:db8::/32 2001:db8:1:8000::/49 \
+	2001:db8::7/128 '192.0.2.0/24 fd00::/8'; do
+	check good SSH_FROM "$v"
+done
+for v in 192.0.2.7/24 192.0.2.0 0.0.0.0/0 ::/0 2001:db8::1/64 2001:db8:1:8000::/48 fd00::/7 any \
+	192.0.2.0/24,10.0.0.0/8 '192.0.2.0/24 any'; do
+	check bad SSH_FROM "$v"
+done
+check good SSH_KEY "$key1"
+check good SSH_KEY "$key1 admin@laptop"
+for v in "command=\"id\" $key1" "${key1}AAAA" ssh-ed25519 'ssh-ed25519 ' 'ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABAQ' \
+	"ecdsa-sha2-nistp256 ${key1#* }" "sk-ssh-ed25519@openssh.com ${key1#* }" "ssh-ed25519  ${key1#* }"; do
+	check bad SSH_KEY "$v"
+done
+check good ROOT_PASSWORD "$hash6"
+check good ROOT_PASSWORD "\$6\$rounds=200000\$abcdefgh\$$(printf '%086d' 0)"
+check good ROOT_PASSWORD "\$y\$j9T\$F5Jx5fExrKuPp53xLKQ..1\$X3DX6M94c7o.9agCG9G317fhZg9SqC.5i5rd.RhAtQ7"
+for v in secret '*' '!' "\$1\$abc\$def" "\$6\$x\$short" "$hash6:0:0" "$hash6 x" "x\$6\$"; do
+	check bad ROOT_PASSWORD "$v"
+done
+for v in https://updates.example.net https://updates.example.net:8443/gneis/stable https://192.0.2.5/a; do
+	check good UPDATE_URL "$v"
+done
+for v in http://a.example.net https:// 'https://a b' https://user:pw@a.example.net/ 'https://a.example.net/?x=1' \
+	https://a.example.net:0/ https://a.example.net:99999/ https://a.example.net/../x "https://a.example.net/\$(id)" \
+	file:///etc/shadow; do
+	check bad UPDATE_URL "$v"
+done
+check bad PATH /usr/bin
+check bad '' x
+
+file good "an empty file" </dev/null
+file good "comments, blank lines and unset values" <<-END
+	# Gneis
+
+	HOSTNAME=
+	ROOT_PASSWORD=
+END
+file good "a full static setup" <<-END
+	HOSTNAME=web1
+	INTERFACE=ens18
+	ADDRESS=192.0.2.10/24
+	GATEWAY=192.0.2.1
+	ADDRESS6=2001:db8::10/64
+	GATEWAY6=fe80::1
+	DNS=192.0.2.53 2001:db8::53
+	SSH=on
+	SSH_KEY=$key1 one
+	SSH_KEY=$key1 two
+	SSH_FROM=192.0.2.0/24
+	ROOT_PASSWORD=$hash6
+END
+[ "$(settings_get SSH_KEY "$conf" | wc -l)" -eq 2 ] || {
+	echo "FAIL  two SSH keys are not both returned"
+	fail=1
+}
+printf 'HOSTNAME=web1\r\nSSH=off\r\n' | file good "Windows line ends"
+printf 'HOSTNAME=web1\r\n' >"$conf"
+[ "$(settings_get HOSTNAME "$conf")" = web1 ] || {
+	echo "FAIL  a carriage return stays in the value"
+	fail=1
+}
+printf 'HOSTNAME=web1' >"$conf"
+settings_check "$conf" || fail=1
+file bad "SSH without a key" <<-END
+	SSH=on
+	SSH_FROM=192.0.2.0/24
+END
+file bad "SSH without a subnet" <<-END
+	SSH=on
+	SSH_KEY=$key1
+END
+file bad "a gateway without an address" <<-END
+	GATEWAY=192.0.2.1
+END
+file bad "a setting given twice" <<-END
+	HOSTNAME=a
+	HOSTNAME=b
+END
+file bad "an unknown setting" <<-END
+	SSH_PORT=2222
+END
+file bad "a line without an equals sign" <<-END
+	hostname web1
+END
+file bad "spaces around the equals sign" <<-END
+	HOSTNAME = web1
+END
+
+# These need bytes that a here-document cannot carry.
+odd() { # DESCRIPTION, the file is already in place
+	count=$((count + 1))
+	! settings_check "$conf" >/dev/null || {
+		echo "FAIL  $1 is accepted"
+		fail=1
+	}
+}
+printf 'HOSTNAME=web1\0\n' >"$conf"
+odd "a NUL byte"
+printf '# \303\274\nHOSTNAME=web1\n' >"$conf"
+odd "an umlaut"
+printf '# \033[2J\nHOSTNAME=web1\n' >"$conf"
+odd "a terminal escape sequence"
+head -c 20000 /dev/zero | tr '\0' '#' >"$conf"
+odd "a very large file"
+printf 'ROOT_PASSWORD=hunter2\n' >"$conf"
+odd "a plain password"
+case $(settings_check "$conf") in *hunter2*)
+	echo "FAIL  a refused password is printed"
+	fail=1
+	;;
+esac
+
+[ $fail -eq 0 ] && echo "PASS  $count settings cases"
+exit $fail

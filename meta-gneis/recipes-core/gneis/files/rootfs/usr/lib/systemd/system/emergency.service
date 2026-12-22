@@ -1,0 +1,12 @@
+# systemd starts this when a file system or another basic part is missing. An
+# emergency shell would be a way in without a login, so there is none.
+[Unit]
+Description=Report a failed start and restart
+DefaultDependencies=no
+Conflicts=shutdown.target
+Before=shutdown.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/gneis/emergency
+StandardOutput=journal+console

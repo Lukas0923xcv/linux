@@ -1,0 +1,12 @@
+# The complete list of what starts by itself. sshd.socket is on it, but it only
+# starts once "gneis ssh enable" or SSH=on has written its configuration.
+enable getty@.service
+enable gneis-firewall.service
+enable gneis-power.service
+enable gneis-settings.service
+enable sshd.socket
+enable systemd-networkd.service
+enable systemd-resolved.service
+enable systemd-timesyncd.service
+enable var.mount
+disable *

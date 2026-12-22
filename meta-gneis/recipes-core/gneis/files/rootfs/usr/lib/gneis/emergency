@@ -1,0 +1,12 @@
+#!/bin/sh
+# Runs when the system cannot start. There is no shell here on purpose.
+# shellcheck disable=SC2013 # one line with all consoles
+for console in $(cat /sys/class/tty/console/active); do
+	{
+		printf '\nGneis could not start. These parts failed:\n'
+		systemctl --failed --plain --no-legend
+		echo "Restarting in 60 seconds."
+	} >"/dev/$console"
+done
+sleep 60
+exec systemctl --force reboot

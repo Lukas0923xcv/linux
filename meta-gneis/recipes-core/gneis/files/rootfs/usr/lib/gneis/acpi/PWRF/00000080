@@ -1,0 +1,3 @@
+#!/bin/sh
+# Run by acpid. There is no logind, which does this on other systems.
+exec systemctl poweroff

@@ -1,0 +1,329 @@
+#!/bin/sh
+# Settings and state of this system. "gneis help" lists the commands.
+#
+# The root file system is read-only. Everything an admin can change is in
+# /etc/gneis, which is stored on /var. From it, "gneis apply" writes the
+# configuration of the services to /run at every start.
+set -eu
+umask 077
+export LC_ALL=C PATH=/usr/bin:/usr/sbin
+
+# shellcheck source=meta-gneis/recipes-core/gneis/files/rootfs/usr/lib/gneis/settings.sh
+. /usr/lib/gneis/settings.sh
+# shellcheck source=/dev/null
+. /usr/lib/os-release
+
+STATE=/var/lib/gneis
+CONF=$STATE/config/gneis.conf
+RUN=/run/gneis
+HOST_KEY=$STATE/ssh/ssh_host_ed25519_key.pub
+
+usage() {
+	cat <<-END
+		gneis status                    show the state of the system
+		gneis edit                      change the settings in /etc/gneis/gneis.conf
+		gneis apply                     apply the settings after changing them by hand
+		gneis password                  set the password for the local console
+		gneis ssh status
+		gneis ssh enable [--key 'ssh-ed25519 ...'] [--from SUBNET]
+		gneis ssh disable
+	END
+}
+
+die() {
+	echo "gneis: $*" >&2
+	exit 1
+}
+
+get() { settings_get "$1" "$CONF"; }
+
+put() { # FILE MODE, content on standard input
+	cat >"$1.new"
+	chmod "$2" "$1.new"
+	mv "$1.new" "$1"
+}
+
+store() { # makes $CONF.new the current settings, or fails and changes nothing
+	local problems
+	if ! problems=$(settings_check "$CONF.new"); then
+		echo "$problems" >&2
+		return 1
+	fi
+	mv "$CONF.new" "$CONF"
+}
+
+change() { # KEY VALUE
+	{
+		[ ! -f "$CONF" ] || sed "/^$1=/d" "$CONF"
+		echo "$1=$2"
+	} >"$CONF.new"
+	store
+}
+
+# Proxmox passes the settings as an SMBIOS string in the format of a systemd
+# credential. systemd would import every credential it finds, also those that add
+# units, files or keys, so that is switched off and only this one is read.
+import_host_settings() {
+	local raw sum problems
+	[ "$VARIANT_ID" = vm ] || return 0
+	for raw in /sys/firmware/dmi/entries/11-*/raw; do
+		[ -r "$raw" ] || continue
+		tail -c +6 "$raw" | tr '\0' '\n'
+	done | sed -n 's/^io\.systemd\.credential\.binary:gneis\.conf=//p' | head -n 1 >"$RUN/host-settings"
+	[ -s "$RUN/host-settings" ] || return 0
+	sum=$(sha256sum <"$RUN/host-settings")
+	# Unchanged settings must not undo what was changed on this system since.
+	[ ! -f "$STATE/host-settings" ] || [ "$sum" != "$(cat "$STATE/host-settings")" ] || return 0
+	if ! base64 -d <"$RUN/host-settings" >"$CONF.new" 2>/dev/null; then
+		problem "The settings passed by the host were refused, they are not valid base64."
+	elif ! problems=$(settings_check "$CONF.new"); then
+		problem "The settings passed by the host were refused:
+$problems"
+	else
+		mv "$CONF.new" "$CONF"
+		echo "$sum" >"$STATE/host-settings"
+	fi
+}
+
+problem() { # shown above every login prompt until the next start, and logged
+	echo "$1" >>"$RUN/problems"
+	echo "$1" >&2
+}
+
+write_network() {
+	local name address server
+	name=$(get INTERFACE)
+	echo "[Match]"
+	if [ -n "$name" ]; then
+		echo "Name=$name"
+	else
+		# Physical Ethernet only, never the bridges and pairs of containers.
+		echo "Type=ether"
+		echo "Kind=!*"
+	fi
+	echo "[Network]"
+	for server in $(get DNS); do echo "DNS=$server"; done
+	if [ -z "$(get ADDRESS)$(get ADDRESS6)" ]; then
+		echo "DHCP=yes"
+		echo "IPv6AcceptRA=yes"
+		# An address and DNS are needed from the network, the time source is not.
+		printf '[DHCP]\nUseNTP=no\nUseHostname=no\n'
+		return
+	fi
+	# With a static address nothing on the network may add more configuration.
+	echo "DHCP=no"
+	echo "IPv6AcceptRA=no"
+	[ -n "$(get ADDRESS6)" ] || echo "LinkLocalAddressing=no"
+	for address in $(get ADDRESS) $(get ADDRESS6); do echo "Address=$address"; done
+	for address in $(get GATEWAY) $(get GATEWAY6); do echo "Gateway=$address"; done
+}
+
+write_firewall() {
+	local subnet
+	[ "$(get SSH)" = on ] || return 0
+	for subnet in $(get SSH_FROM); do
+		case $subnet in
+			*:*) echo "add rule inet gneis services ip6 saddr $subnet tcp dport 22 accept" ;;
+			*) echo "add rule inet gneis services ip saddr $subnet tcp dport 22 accept" ;;
+		esac
+	done
+}
+
+write_sshd_config() {
+	local subnet
+	[ "$(get SSH)" = on ] || return 0
+	printf AllowUsers
+	for subnet in $(get SSH_FROM); do printf ' root@%s' "$subnet"; done
+	printf '\nInclude /etc/ssh/sshd_config\n'
+}
+
+write_issue() {
+	printf '%s  \\n  \\l\n\n' "$PRETTY_NAME"
+	if [ -s "$RUN/problems" ]; then
+		sed 's/\\/\\\\/g; s/%/%%/g' "$RUN/problems" # getty expands both characters
+		echo
+	fi
+	if [ "$(get SSH)" = on ]; then
+		echo "SSH is on for $(get SSH_FROM)."
+		[ ! -f "$HOST_KEY" ] || ssh-keygen -lf "$HOST_KEY" | sed 's/^[0-9]* \([^ ]*\).*/Host key: \1/'
+	elif [ -z "$(get ROOT_PASSWORD)" ]; then
+		echo "LOCKED: no password hash and no SSH key with subnet were supplied, so nobody"
+		echo "can log in. Pass the settings to this system and restart it."
+	elif [ -z "$(get SSH_KEY)" ]; then
+		echo "SSH is off and no SSH key is set. After logging in here, run:"
+		echo "  gneis ssh enable --key 'ssh-ed25519 ...' --from SUBNET"
+	else
+		echo "SSH is off. After logging in here, turn it on with: gneis ssh enable"
+	fi
+	echo
+}
+
+apply() {
+	local password name file
+	install -d -m 755 "$RUN" "$RUN/firewall.d" /run/systemd/network \
+		/run/systemd/resolved.conf.d /run/systemd/timesyncd.conf.d
+
+	password=$(get ROOT_PASSWORD)
+	# "*" matches no password. "!" would make sshd refuse the key as well.
+	echo "root:${password:-*}:::::::" | put "$RUN/shadow" 400
+
+	name=$(get HOSTNAME)
+	echo "${name:-$ID}" >/proc/sys/kernel/hostname
+
+	write_network | put /run/systemd/network/50-gneis.network 644
+	for file in "$STATE"/config/network/*.network "$STATE"/config/network/*.netdev; do
+		[ ! -f "$file" ] || put "/run/systemd/network/${file##*/}" 644 <"$file"
+	done
+
+	name=$(get NTP)
+	if [ -n "$name" ]; then
+		printf '[Time]\nNTP=%s\n' "$name"
+	fi | put /run/systemd/timesyncd.conf.d/50-gneis.conf 644
+
+	get SSH_KEY | put "$RUN/authorized_keys" 600
+	write_sshd_config | put "$RUN/sshd_config" 600
+	write_firewall | put "$RUN/firewall.d/10-ssh.nft" 600
+	write_issue | put "$RUN/issue" 644
+}
+
+apply_now() {
+	apply
+	systemctl reload-or-restart gneis-firewall.service
+	systemctl reload-or-restart systemd-networkd.service systemd-resolved.service
+	systemctl restart systemd-timesyncd.service
+	if [ "$(get SSH)" = on ]; then
+		systemctl start sshdgenkeys.service sshd.socket
+	else
+		systemctl stop sshd.socket
+	fi
+}
+
+ssh_enable() {
+	while [ $# -gt 0 ]; do
+		[ $# -ge 2 ] || die "$1 needs a value"
+		case $1 in
+			--key) change SSH_KEY "$2" || exit 1 ;;
+			--from) change SSH_FROM "$2" || exit 1 ;;
+			*) die "unknown option $1" ;;
+		esac
+		shift 2
+	done
+	if [ -z "$(get SSH_KEY)" ] || [ -z "$(get SSH_FROM)" ]; then
+		cat >&2 <<-END
+			SSH stays off. It needs the public key of the admin and the subnet the admin
+			connects from:
+			  gneis ssh enable --key 'ssh-ed25519 AAAA...' --from 192.0.2.0/24
+		END
+		exit 1
+	fi
+	change SSH on || exit 1
+	apply_now
+	ssh_status
+}
+
+ssh_disable() {
+	change SSH off || exit 1
+	apply_now
+	echo "SSH is off. Open SSH sessions stay until they are closed."
+}
+
+ssh_status() {
+	if ! systemctl --quiet is-active sshd.socket; then
+		echo "SSH is off."
+		return
+	fi
+	echo "SSH is on for root with these keys, from $(get SSH_FROM):"
+	ssh-keygen -lf "$RUN/authorized_keys" | sed 's/^/  /'
+	echo "Host key of this system:"
+	ssh-keygen -lf "$HOST_KEY" | sed 's/^/  /'
+}
+
+edit() {
+	local answer
+	if [ -f "$CONF" ]; then
+		cat "$CONF" >"$CONF.new"
+	else
+		cat /usr/lib/gneis/gneis.conf.example >"$CONF.new"
+	fi
+	while :; do
+		vi "$CONF.new"
+		if store; then break; fi
+		printf 'Nothing was changed. Edit again? [Y/n] '
+		read -r answer
+		case $answer in [nN]*) exit 1 ;; esac
+	done
+	apply_now
+}
+
+password() {
+	local first second hash
+	trap 'stty echo' EXIT INT TERM
+	stty -echo
+	printf 'New console password: '
+	IFS= read -r first
+	printf '\nAgain: '
+	IFS= read -r second
+	echo
+	[ "$first" = "$second" ] || die "the two passwords differ"
+	[ ${#first} -ge 12 ] || die "use at least 12 characters"
+	hash=$(echo "$first" | cryptpw -m sha512)
+	change ROOT_PASSWORD "$hash" || exit 1
+	apply
+	echo "The new password applies to the next login on the console."
+}
+
+status() {
+	local failed
+	echo "$PRETTY_NAME, kernel $(uname -r)"
+	echo "Host name     $(hostname)"
+	ip -o addr show | awk '$2 != "lo" && !/scope link/ { print "Address       " $2 " " $4 }'
+	if systemctl --quiet is-active sshd.socket; then
+		echo "SSH           on for $(get SSH_FROM)"
+	else
+		echo "SSH           off"
+	fi
+	if systemctl --quiet is-active gneis-firewall.service; then
+		echo "Firewall      on"
+	else
+		echo "Firewall      NOT LOADED, the network stays down"
+	fi
+	failed=$(systemctl --failed --plain --no-legend | awk '{ printf "%s ", $1 }')
+	echo "Failed units  ${failed:-none}"
+}
+
+[ "$(id -u)" -eq 0 ] || die "only root can do this"
+install -d -m 700 "$STATE" "$STATE/config"
+command=${1:-help}
+[ $# -eq 0 ] || shift
+case $command in
+	status) status ;;
+	edit) edit ;;
+	apply)
+		if [ -f "$CONF" ]; then settings_check "$CONF" >&2 || die "nothing was applied"; fi
+		apply_now
+		;;
+	password) password ;;
+	ssh)
+		command=${1:-status}
+		[ $# -eq 0 ] || shift
+		case $command in
+			enable) ssh_enable "$@" ;;
+			disable) ssh_disable ;;
+			status) ssh_status ;;
+			*) usage >&2 && exit 1 ;;
+		esac
+		;;
+	boot) # run by gneis-settings.service, before the network and the consoles
+		install -d -m 755 "$RUN"
+		import_host_settings
+		if [ -f "$CONF" ] && ! problems=$(settings_check "$CONF"); then
+			problem "/etc/gneis/gneis.conf is not valid and was renamed to gneis.conf.refused:
+$problems"
+			mv "$CONF" "$CONF.refused"
+		fi
+		apply
+		;;
+	issue) write_issue | put "$RUN/issue" 644 ;; # run by sshdgenkeys.service
+	help) usage ;;
+	*) usage >&2 && exit 1 ;;
+esac

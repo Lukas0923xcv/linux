@@ -1,0 +1,60 @@
+#!/usr/sbin/nft -f
+# Everything is dropped unless a rule allows it, in all three directions.
+# nft applies this file and its includes as one transaction, so a reload has no
+# moment without rules and a mistake leaves the old rules in place.
+
+table inet gneis
+delete table inet gneis
+
+table inet gneis {
+	# Rules for incoming connections: SSH, "gneis port open" and modules.
+	chain services {
+	}
+
+	# Rules for connections this system opens: updates and modules.
+	chain clients {
+	}
+
+	chain spoofed {
+		type filter hook prerouting priority raw; policy accept;
+		iif lo accept
+		icmpv6 type { nd-neighbor-solicit, nd-neighbor-advert, nd-router-advert } ip6 hoplimit 255 accept
+		fib saddr . iif oif missing counter drop
+	}
+
+	chain input {
+		type filter hook input priority filter; policy drop;
+		iif lo accept
+		ct state invalid counter drop
+		ct state { established, related } accept
+		icmpv6 type { nd-neighbor-solicit, nd-neighbor-advert, nd-router-advert } ip6 hoplimit 255 accept
+		ip6 saddr fe80::/10 udp sport 547 udp dport 546 accept
+		jump services
+		limit rate 6/minute burst 10 packets log prefix "gneis drop in: " level info
+		counter
+	}
+
+	chain forward {
+		type filter hook forward priority filter; policy drop;
+		ct state invalid counter drop
+		ct state { established, related } accept
+		limit rate 6/minute burst 10 packets log prefix "gneis drop forward: " level info
+		counter
+	}
+
+	chain output {
+		type filter hook output priority filter; policy drop;
+		oif lo accept
+		ct state { established, related } accept
+		icmpv6 type { nd-neighbor-solicit, nd-neighbor-advert, nd-router-solicit, mld2-listener-report } accept
+		meta skuid "systemd-resolve" meta l4proto { tcp, udp } th dport { 53, 853 } accept
+		meta skuid "systemd-timesync" udp dport 123 accept
+		meta skuid "systemd-network" udp sport 68 udp dport 67 accept
+		meta skuid "systemd-network" ip6 daddr { fe80::/10, ff02::1:2 } udp sport 546 udp dport 547 accept
+		jump clients
+		limit rate 6/minute burst 10 packets log prefix "gneis drop out: " level info
+		counter
+	}
+}
+
+include "/run/gneis/firewall.d/*.nft"

@@ -1,0 +1,43 @@
+[Unit]
+Description=Load the firewall
+DefaultDependencies=no
+After=gneis-settings.service systemd-sysctl.service
+Before=network-pre.target systemd-networkd.service
+Wants=network-pre.target
+Conflicts=shutdown.target
+Before=shutdown.target
+
+[Service]
+Type=oneshot
+# There is no ExecStop: stopping this unit must not open anything.
+RemainAfterExit=yes
+ExecStart=/usr/sbin/nft -f /usr/lib/gneis/firewall.nft
+ExecReload=/usr/sbin/nft -f /usr/lib/gneis/firewall.nft
+
+CapabilityBoundingSet=CAP_NET_ADMIN
+IPAddressDeny=any
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+NoNewPrivileges=yes
+PrivateDevices=yes
+PrivateTmp=disconnected
+ProtectClock=yes
+ProtectControlGroups=yes
+ProtectHome=yes
+ProtectHostname=yes
+ProtectKernelLogs=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+ProtectProc=invisible
+ProtectSystem=strict
+RestrictAddressFamilies=AF_NETLINK AF_UNIX
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+UMask=0077
+
+[Install]
+WantedBy=sysinit.target

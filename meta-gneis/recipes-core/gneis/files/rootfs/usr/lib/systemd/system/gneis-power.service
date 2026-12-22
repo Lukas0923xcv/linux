@@ -1,0 +1,39 @@
+[Unit]
+Description=Shut down when the power button is pressed
+Documentation=https://git.busybox.net/busybox/tree/util-linux/acpid.c
+
+[Service]
+ExecStart=/usr/sbin/acpid -f -d -c /usr/lib/gneis/acpi
+Restart=on-failure
+
+CapabilityBoundingSet=
+DeviceAllow=char-input r
+DevicePolicy=closed
+IPAddressDeny=any
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+MemoryMax=16M
+NoNewPrivileges=yes
+PrivateNetwork=yes
+PrivateTmp=disconnected
+ProcSubset=pid
+ProtectClock=yes
+ProtectControlGroups=yes
+ProtectHome=yes
+ProtectHostname=yes
+ProtectKernelLogs=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+ProtectProc=invisible
+ProtectSystem=strict
+RestrictAddressFamilies=AF_UNIX
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

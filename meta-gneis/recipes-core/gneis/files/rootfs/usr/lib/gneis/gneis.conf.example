@@ -1,0 +1,24 @@
+# Settings of this system, KEY=VALUE without quotes. Unset values stay empty.
+# "gneis edit" checks this file before it replaces the current one.
+
+HOSTNAME=
+
+# Without ADDRESS and ADDRESS6 the network is configured with DHCP and IPv6
+# router advertisements. INTERFACE is needed with more than one network card.
+INTERFACE=
+ADDRESS=
+GATEWAY=
+ADDRESS6=
+GATEWAY6=
+DNS=
+NTP=
+
+# SSH is off until SSH=on or "gneis ssh enable". It needs the public key of the
+# admin (ssh-ed25519 or sk-ssh-ed25519@openssh.com, one SSH_KEY line per key) and
+# the subnets the admin connects from.
+SSH=off
+SSH_KEY=
+SSH_FROM=
+
+# Password hash for the local console, from: mkpasswd -m yescrypt
+ROOT_PASSWORD=

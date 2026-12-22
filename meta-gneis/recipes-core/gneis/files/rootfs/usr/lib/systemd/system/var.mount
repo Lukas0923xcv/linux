@@ -1,0 +1,16 @@
+# Stage 1 keeps /var in memory. The encrypted partition replaces this unit, an
+# unencrypted /var on disk never exists.
+[Unit]
+Description=Data of this system
+DefaultDependencies=no
+Conflicts=umount.target
+Before=local-fs.target umount.target
+
+[Mount]
+What=tmpfs
+Where=/var
+Type=tmpfs
+Options=mode=755,nosuid,nodev,noexec,size=50%%
+
+[Install]
+RequiredBy=local-fs.target
