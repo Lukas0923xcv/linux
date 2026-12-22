@@ -8,6 +8,8 @@ PACKAGECONFIG = "cryptsetup efi importd journal-upload kmod link-udev-shared net
                  no-dns-fallback no-ntp-fallback nss openssl pni-names randomseed repart \
                  resolved seccomp serial-getty-generator set-time-epoch sysext timesyncd \
                  tpm2 xz zlib zstd"
+# meta-tpm turns this on for the command cryptsetup, which is not in the image.
+PACKAGECONFIG:remove = "cryptsetup-plugins"
 # importd only brings systemd-pull here, which does not use GLib.
 PACKAGECONFIG[importd] = "-Dimportd=enabled,-Dimportd=disabled"
 # The package tpm2-tss only has an account and rules for a service that is not here.
