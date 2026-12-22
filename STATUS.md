@@ -5,7 +5,7 @@ Last change: 22.12.2026
 | Stage | State | Commit |
 |---|---|---|
 | 1 `vm` image, network, SSH on request | finished | `fba90e2` |
-| 2 Secure Boot, verity, encrypted `/var` | finished | |
+| 2 Secure Boot, verity, encrypted `/var` | finished | `0613d56` |
 | 3 Hardening | in progress | |
 | 4 Module system, podman | open | |
 | 5 Updates and rollback | open | |
