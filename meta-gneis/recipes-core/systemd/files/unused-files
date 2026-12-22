@@ -170,6 +170,48 @@ usr/lib/systemd/system/systemd-udev-load-credentials.service
 # scripts/assemble takes the boot loader from the recipe systemd-boot and signs it.
 usr/lib/systemd/boot
 
+# Services that nothing starts, or that answer on a socket nobody uses.
+# gneis-disk.service partitions and checks the disk. The boot partition is only
+# mounted for an update, so the boot loader gets no random seed from there.
+usr/lib/systemd/systemd-bless-boot
+usr/lib/systemd/systemd-boot-check-no-failures
+usr/lib/systemd/systemd-fsck
+usr/lib/systemd/system-generators/systemd-bless-boot-generator
+usr/lib/systemd/system/exit.target
+usr/lib/systemd/system/soft-reboot.target
+usr/lib/systemd/system/syslog.socket
+usr/lib/systemd/system/systemd-ask-password-wall.*
+usr/lib/systemd/system/multi-user.target.wants/systemd-ask-password-wall.path
+usr/lib/systemd/system/systemd-ask-password.socket
+usr/lib/systemd/system/systemd-ask-password@.service
+usr/lib/systemd/system/sockets.target.wants/systemd-ask-password.socket
+usr/lib/systemd/system/systemd-bless-boot.service
+usr/lib/systemd/system/systemd-boot-check-no-failures.service
+usr/lib/systemd/system/systemd-boot-clear-sysfail.service
+usr/lib/systemd/system/systemd-boot-random-seed.service
+usr/lib/systemd/system/sysinit.target.wants/systemd-boot-random-seed.service
+usr/lib/systemd/system/systemd-boot-update.service
+usr/lib/systemd/system/systemd-bootctl*
+usr/lib/systemd/system/sockets.target.wants/systemd-bootctl.socket
+usr/lib/systemd/system/systemd-exit.service
+usr/lib/systemd/system/systemd-fsck*
+usr/lib/systemd/system/systemd-growfs-root.service
+usr/lib/systemd/system/systemd-journald-audit.socket
+usr/lib/systemd/system/systemd-journal-upload.service
+usr/lib/systemd/system/systemd-journald-sync@.service
+usr/lib/systemd/system/systemd-journald-varlink@.socket
+usr/lib/systemd/system/systemd-journald@.*
+usr/lib/systemd/system/systemd-loop@.service
+usr/lib/systemd/system/systemd-networkd-resolve-hook.socket
+usr/lib/systemd/system/systemd-networkd-wait-online@.service
+usr/lib/systemd/system/systemd-repart*
+usr/lib/systemd/system/sockets.target.wants/systemd-repart.socket
+usr/lib/systemd/system/sysinit.target.wants/systemd-repart.service
+usr/lib/systemd/system/systemd-soft-reboot.service
+usr/lib/systemd/system/systemd-sysext.socket
+usr/lib/systemd/system/systemd-sysext@.service
+usr/lib/systemd/system/sockets.target.wants/systemd-sysext.socket
+
 # Network presets for containers, tunnels and Wi-Fi.
 usr/lib/systemd/network/80-*
 usr/lib/systemd/network/89-*
