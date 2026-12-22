@@ -1,8 +1,16 @@
 # Run "make hooks" once after cloning.
 .PHONY: build parse lint secret-scan test test-host hooks
 
+VERSION := $(shell sed -n 's/^DISTRO_VERSION = "\(.*\)"/\1/p' meta-gneis/conf/distro/gneis.conf)
+
 build:
 	scripts/build
+
+# Boots the image from "make build" in QEMU. ONLY=text runs only the scenarios
+# with that text in their name.
+test:
+	scripts/container test tests/run --work /work/tests/$(shell date +%Y%m%d-%H%M%S) \
+		$(if $(ONLY),--only $(ONLY)) /work/images/gneis-vm-$(VERSION).qcow2
 
 parse:
 	scripts/build --parse
@@ -16,6 +24,7 @@ secret-scan:
 # Tests of the host scripts, without a VM.
 test-host:
 	tests/host/secret-scan
+	tests/host/settings
 
 hooks:
 	git config core.hooksPath .githooks
