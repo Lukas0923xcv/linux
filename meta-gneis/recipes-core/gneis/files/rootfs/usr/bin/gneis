@@ -10,6 +10,8 @@ export LC_ALL=C PATH=/usr/bin:/usr/sbin
 
 # shellcheck source=meta-gneis/recipes-core/gneis/files/rootfs/usr/lib/gneis/settings.sh
 . /usr/lib/gneis/settings.sh
+# shellcheck source=meta-gneis/recipes-core/gneis/files/rootfs/usr/lib/gneis/disk.sh
+. /usr/lib/gneis/disk.sh
 # shellcheck source=/dev/null
 . /usr/lib/os-release
 
@@ -24,6 +26,11 @@ usage() {
 		gneis edit                      change the settings in /etc/gneis/gneis.conf
 		gneis apply                     apply the settings after changing them by hand
 		gneis password                  set the password for the local console
+		gneis disk                      show how the encrypted disk is unlocked
+		gneis disk recovery-key         show the recovery key until it is confirmed
+		gneis disk recovery-key --new   replace it at the next start
+		gneis disk enroll-tpm           let this TPM unlock the disk, after a recovery
+		gneis disk passphrase           change the passphrase (systems without a TPM)
 		gneis ssh status
 		gneis ssh enable [--key 'ssh-ed25519 ...'] [--from SUBNET]
 		gneis ssh disable
@@ -255,21 +262,103 @@ edit() {
 	apply_now
 }
 
-password() {
-	local first second hash
+ask_new_secret() { # PROMPT LENGTH: sets $secret
+	local again
 	trap 'stty echo' EXIT INT TERM
 	stty -echo
-	printf 'New console password: '
-	IFS= read -r first
+	printf '%s: ' "$1"
+	IFS= read -r secret
 	printf '\nAgain: '
-	IFS= read -r second
+	IFS= read -r again
+	stty echo
 	echo
-	[ "$first" = "$second" ] || die "the two passwords differ"
-	[ ${#first} -ge 12 ] || die "use at least 12 characters"
-	hash=$(echo "$first" | cryptpw -m sha512)
+	[ "$secret" = "$again" ] || die "the two entries differ"
+	[ ${#secret} -ge "$2" ] || die "use at least $2 characters"
+}
+
+password() {
+	local hash
+	ask_new_secret 'New console password' 12
+	hash=$(echo "$secret" | cryptpw -m sha512)
 	change ROOT_PASSWORD "$hash" || exit 1
 	apply
 	echo "The new password applies to the next login on the console."
+}
+
+disk_status() {
+	if has_slot "$part" tpm2; then
+		echo "Unlocked by the TPM of this system."
+		if [ -s "$STATE/recovery-key" ]; then
+			echo "The recovery key was not confirmed yet: gneis disk recovery-key"
+		elif [ -f "$STATE/recovery-key.confirmed" ]; then
+			echo "The recovery key was confirmed on $(cat "$STATE/recovery-key.confirmed")."
+		else
+			echo "Nobody has the recovery key, make a new one: gneis disk recovery-key --new"
+		fi
+	fi
+	if has_slot "$part" password; then
+		echo "Unlocked by a passphrase that is typed on the console."
+	fi
+}
+
+recovery_key() {
+	local key answer
+	if [ "${1:-}" = --new ]; then
+		has_slot "$part" tpm2 || die "without a TPM the passphrase is the only key"
+		systemd-cryptenroll --wipe-slot=recovery "$part"
+		mv "$STATE/recovery-key.confirmed" "$STATE/recovery-key.old" 2>/dev/null || :
+		echo "The old recovery key no longer works. Restart now to get the new one, and change"
+		echo "nothing about the firmware or the TPM before that."
+		return
+	fi
+	[ -s "$STATE/recovery-key" ] ||
+		die "there is no key to show. \"gneis disk recovery-key --new\" makes a new one."
+	key=$(cat "$STATE/recovery-key")
+	cat <<-END
+
+		Recovery key of the encrypted disk. Without it, all data is lost when the TPM
+		breaks or the Secure Boot keys change. Keep it outside of this system. It is not
+		shown again once you have confirmed it.
+
+		    $key
+
+	END
+	printf 'Type its last eight characters: '
+	read -r answer
+	[ "$answer" = "${key##*-}" ] || die "that is not right, the key stays here until the next login"
+	date +%Y-%m-%d >"$STATE/recovery-key.confirmed"
+	rm "$STATE/recovery-key"
+}
+
+enroll_tpm() {
+	has_tpm || die "this system has no TPM 2.0"
+	secure_boot_is_on || die "Secure Boot is off"
+	# In one step it would do nothing if the old TPM had the same PCR values.
+	if has_slot "$part" tpm2; then
+		systemd-cryptenroll --wipe-slot=tpm2 "$part"
+	fi
+	echo "Type the recovery key or the passphrase of the disk."
+	systemd-cryptenroll --tpm2-device=auto --tpm2-pcrs="$TPM_POLICY" "$part" ||
+		die "no TPM unlocks the disk now. Repeat this command."
+}
+
+passphrase() {
+	has_slot "$part" password || die "this disk has no passphrase, the TPM unlocks it"
+	ask_new_secret 'New passphrase of the disk' 16
+	NEWPASSWORD=$secret systemd-cryptenroll --wipe-slot=password --password "$part"
+}
+
+disk() {
+	local part command=${1:-status}
+	[ $# -eq 0 ] || shift
+	part=$(var_partition "$(root_disk)")
+	case $command in
+		status) disk_status ;;
+		recovery-key) recovery_key "$@" ;;
+		enroll-tpm) enroll_tpm ;;
+		passphrase) passphrase ;;
+		*) usage >&2 && exit 1 ;;
+	esac
 }
 
 status() {
@@ -287,6 +376,7 @@ status() {
 	else
 		echo "Firewall      NOT LOADED, the network stays down"
 	fi
+	disk | sed '1s/^/Disk          /; 1!s/^/              /'
 	failed=$(systemctl --failed --plain --no-legend | awk '{ printf "%s ", $1 }')
 	echo "Failed units  ${failed:-none}"
 }
@@ -303,6 +393,7 @@ case $command in
 		apply_now
 		;;
 	password) password ;;
+	disk) disk "$@" ;;
 	ssh)
 		command=${1:-status}
 		[ $# -eq 0 ] || shift
@@ -315,6 +406,9 @@ case $command in
 		;;
 	boot) # run by gneis-settings.service, before the network and the consoles
 		install -d -m 755 "$RUN"
+		if [ -f "$RUN/disk/recovery-key" ]; then
+			mv "$RUN/disk/recovery-key" "$STATE/recovery-key"
+		fi
 		import_host_settings
 		if [ -f "$CONF" ] && ! problems=$(settings_check "$CONF"); then
 			problem "/etc/gneis/gneis.conf is not valid and was renamed to gneis.conf.refused:

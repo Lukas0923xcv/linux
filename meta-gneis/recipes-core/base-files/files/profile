@@ -4,3 +4,5 @@ export LANG=C.UTF-8 EDITOR=vi PAGER=less
 export TMOUT=900
 umask 077
 PS1='\u@\h:\w\$ '
+# Shown to the first admin who logs in, until it is confirmed.
+case $- in *i*) [ ! -s /var/lib/gneis/recovery-key ] || gneis disk recovery-key ;; esac

@@ -1,0 +1,119 @@
+#!/bin/sh
+# Unlocks the encrypted partition of /var, and creates it at the first start.
+# Runs before anything is read from /var. There is no way around it: if it
+# fails, the system does not start, and /var is never kept unencrypted.
+set -eu
+umask 077
+export LC_ALL=C PATH=/usr/bin:/usr/sbin
+
+# shellcheck source=meta-gneis/recipes-core/gneis/files/rootfs/usr/lib/gneis/disk.sh
+. /usr/lib/gneis/disk.sh
+
+RUN=/run/gneis/disk
+passphrase=
+
+say() {
+	local console
+	# shellcheck disable=SC2013 # one line with all consoles
+	for console in $(cat /sys/class/tty/console/active); do
+		printf '\n%s\n' "$*" >"/dev/$console"
+	done
+}
+
+fail() { # /usr/lib/gneis/emergency shows the reason
+	echo "$*" >&2
+	echo "$*" >$RUN/problem
+	exit 1
+}
+
+ask_new_passphrase() {
+	local again
+	say "This system has no TPM 2.0, so the disk is locked with a passphrase that has
+to be typed here at every start. Choose one with at least 16 characters."
+	while :; do
+		passphrase=$(systemd-ask-password --timeout=0 --echo=no -n "New passphrase for the disk:")
+		again=$(systemd-ask-password --timeout=0 --echo=no -n "The same passphrase again:")
+		if [ "$passphrase" != "$again" ]; then
+			say "The two passphrases differ."
+		elif [ ${#passphrase} -lt 16 ]; then
+			say "The passphrase is shorter than 16 characters."
+		else
+			return 0
+		fi
+	done
+}
+
+partition() { # KEY: creates what is missing, and lets /var grow with the disk
+	local mode=tpm2
+	has_tpm || mode=key-file
+	mkdir -p $RUN/repart.d
+	cp /usr/lib/gneis/repart.d/*.conf $RUN/repart.d/
+	echo "Encrypt=$mode" >>$RUN/repart.d/60-var.conf
+	printf %s "$1" | SYSTEMD_REPART_MKFS_OPTIONS_EXT4="-m 1" systemd-repart \
+		--dry-run=no --no-pager --no-legend --definitions=$RUN/repart.d --key-file=/dev/stdin \
+		--tpm2-device=auto --tpm2-pcrs="$TPM_POLICY" "/dev/$disk"
+}
+
+mkdir -p $RUN
+disk=$(root_disk)
+part=$(var_partition "$disk")
+
+if ! secure_boot_is_on; then
+	fail "Secure Boot is off or has other keys, so this system cannot protect its data.
+In the firmware, delete the Secure Boot keys. The keys of Gneis are then
+installed at the next start. On Proxmox, use an EFI disk without enrolled keys."
+fi
+
+if [ -z "$part" ]; then
+	if has_tpm; then
+		if ! pcr_is_zero 12 || ! pcr_is_zero 15; then
+			fail "Something was added to this start from outside. The disk is not set up like this."
+		fi
+	else
+		ask_new_passphrase
+	fi
+	partition "$passphrase" || fail "The encrypted partition could not be created. It needs 1 GB of free space:
+enlarge the disk and restart."
+	part=$(var_partition "$disk")
+	[ -n "$part" ] || fail "The encrypted partition is missing after it was created."
+else
+	# The key is only for the case that this creates a partition after all.
+	partition "$(head -c 32 /dev/urandom | base64)" ||
+		echo "The partitions could not be checked for growth." >&2
+fi
+
+options=luks,timeout=0,tries=0,password-cache=no
+if has_tpm; then
+	options=$options,tpm2-measure-pcr=yes
+fi
+
+# "gneis disk recovery-key --new" removes the old key, this makes the new one.
+recovery=
+if has_tpm && has_slot "$part" tpm2 && ! has_slot "$part" recovery; then
+	recovery=$(systemd-cryptenroll --unlock-tpm2-device=auto --recovery-key "$part") ||
+		echo "No recovery key could be made." >&2
+fi
+
+if [ -n "$recovery$passphrase" ]; then
+	# Opening the disk with the new recovery key proves that it is still the disk
+	# the key was made for, before "gneis boot" stores the key on it. "tries=1" so
+	# that nobody is asked for another key.
+	printf %s "$recovery$passphrase" |
+		systemd-cryptsetup attach var "$part" /dev/stdin "$options,tries=1"
+elif has_tpm; then
+	# Asks for the recovery key if the TPM refuses.
+	systemd-cryptsetup attach var "$part" - "$options,tpm2-device=auto"
+else
+	systemd-cryptsetup attach var "$part" - "$options,password-echo=no"
+fi || fail "The disk could not be unlocked."
+
+if has_tpm && pcr_is_zero 15; then
+	systemd-cryptsetup detach var
+	fail "The TPM did not record that the disk was unlocked."
+fi
+[ -z "$recovery" ] || printf %s "$recovery" >$RUN/recovery-key
+
+status=0
+e2fsck -p /dev/mapper/var || status=$?
+[ $status -lt 4 ] || fail "The file system of /var is damaged. Repair it from another system with
+the recovery key or the passphrase."

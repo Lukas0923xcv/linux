@@ -1,0 +1,16 @@
+[Unit]
+Description=Unlock the encrypted disk
+DefaultDependencies=no
+Wants=systemd-udevd.service
+After=systemd-udevd.service
+Before=var.mount
+Conflicts=shutdown.target
+Before=shutdown.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/lib/gneis/unlock
+ExecStop=/usr/bin/systemd-cryptsetup detach var
+# Somebody may have to type a passphrase.
+TimeoutStartSec=infinity

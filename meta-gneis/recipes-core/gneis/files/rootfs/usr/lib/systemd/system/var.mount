@@ -1,16 +1,17 @@
-# Stage 1 keeps /var in memory. The encrypted partition replaces this unit, an
-# unencrypted /var on disk never exists.
 [Unit]
 Description=Data of this system
 DefaultDependencies=no
+Requires=gneis-disk.service
+After=gneis-disk.service
+Wants=systemd-growfs@var.service
 Conflicts=umount.target
 Before=local-fs.target umount.target
 
 [Mount]
-What=tmpfs
+What=/dev/mapper/var
 Where=/var
-Type=tmpfs
-Options=mode=755,nosuid,nodev,noexec,size=50%%
+Type=ext4
+Options=nosuid,nodev,noexec
 
 [Install]
 RequiredBy=local-fs.target
