@@ -60,6 +60,19 @@ systemd append names them.
 ID, and `useradd-staticids` skips each recipe that wants another one. Files on
 `/var` therefore keep their owner across updates.
 
+### One list decides what starts
+
+`00-gneis.preset` names every unit that starts by itself. Packages in Yocto can
+enable their own units while the image is made, which would have started the
+journal upload unasked. `SYSTEMD_AUTO_ENABLE` turns that off.
+
+### PACKAGES.md is checked, not only written
+
+`scripts/check-image` compares the list with the packages of each image, and the
+build stops when they differ. A new dependency therefore cannot get in without a
+line that explains it. The packages with the account tools of Yocto are removed
+once the root file system is complete.
+
 ### One machine, two profiles
 
 `vm` and `metal` are image recipes for the same machine `gneis-x86-64`. They
