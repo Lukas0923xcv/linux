@@ -1,0 +1,20 @@
+# Permissions that packaging enforces. This is files/fs-perms.txt of
+# openembedded-core without /var/mail, because Gneis has no group "mail".
+#
+# <path> <mode> <uid> <gid> <walk> <fmode> <fuid> <fgid>
+# <path> link <target>
+${mandir}		0755	root	root	true	0644	root	root
+${infodir}		0755	root	root	true	0644	root	root
+${docdir}		0755	root	root	true	0644	root	root
+${datadir}/gtk-doc	0755	root	root	true	0644	root	root
+${datadir}/locale	0755	root	root	true	0644	root	root
+${includedir}		0755	root	root	true	0644	root	root
+/usr/src/debug		0755	root	root	true	0644	root	root
+${localstatedir}/run	link	/run
+${localstatedir}/lock	link	/run/lock
+/home			0755	root	root	false - - -
+/srv			0755	root	root	false - - -
+${prefix}/src		0755	root	root	false - - -
+${localstatedir}/local	0755	root	root	false - - -
+/tmp			01777	root	root	false - - -
+${ROOT_HOME}		0700	root	root	false - - -
