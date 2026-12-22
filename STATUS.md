@@ -2,16 +2,19 @@
 
 Last change: 22.12.2026
 
-| Stage | State |
-|---|---|
-| 1 `vm` image, network, SSH on request | finished |
-| 2 Secure Boot, verity, encrypted `/var` | in progress |
-| 3 Hardening | in progress |
-| 4 Module system, podman | open |
-| 5 Updates and rollback | open |
-| 6 Remaining modules | open |
-| 7 `metal` profile and installer | open |
-| 8 Full test run and docs | open |
+| Stage | State | Commit |
+|---|---|---|
+| 1 `vm` image, network, SSH on request | finished | `fba90e2` |
+| 2 Secure Boot, verity, encrypted `/var` | in progress | |
+| 3 Hardening | in progress | |
+| 4 Module system, podman | open | |
+| 5 Updates and rollback | open | |
+| 6 Remaining modules | open | |
+| 7 `metal` profile and installer | open | |
+| 8 Full test run and docs | open | |
+
+The tags `stage-1` and so on are missing on GitHub, because the environment of
+these builds may push branches only. They belong on the commits in the table.
 
 ## Test results
 
