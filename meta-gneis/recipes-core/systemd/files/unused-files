@@ -16,14 +16,14 @@ usr/lib/systemd/system/debug-shell.service
 usr/lib/systemd/system/emergency.service
 usr/lib/systemd/system/rescue.*
 usr/lib/systemd/system/breakpoint-*
-usr/lib/systemd/system/storage-target-mode.target.wants
-usr/lib/systemd/system/systemd-pcrphase-storage-target-mode.service
 usr/lib/systemd/system/ctrl-alt-del.target
 usr/lib/systemd/system/console-getty.service
 usr/lib/systemd/system/container-getty@.service
 usr/lib/tmpfiles.d/20-systemd-ssh-generator.conf
 usr/lib/tmpfiles.d/provision.conf
 usr/lib/tmpfiles.d/credstore.conf
+etc/credstore*
+etc/ssh
 
 # There is no initrd, no fstab and no partition discovery: every mount is a unit.
 usr/lib/systemd/system-generators/systemd-fstab-generator
@@ -47,7 +47,6 @@ usr/lib/systemd/system/sysinit.target.wants/veritysetup.target
 usr/lib/systemd/system/system-systemd*veritysetup.slice
 usr/lib/systemd/system/systemd-battery-check.service
 usr/lib/systemd/system/systemd-confext*
-usr/lib/systemd/system/systemd-pcrphase-initrd.service
 usr/lib/systemd/system/systemd-remount-fs.service
 usr/lib/systemd/system/systemd-sysext-initrd.service
 usr/lib/systemd/system/systemd-validatefs@.service
@@ -67,12 +66,14 @@ usr/lib/systemd/systemd-factory-reset
 usr/lib/systemd/system/*factory-reset*
 usr/lib/systemd/system/sockets.target.wants/systemd-factory-reset.socket
 usr/lib/systemd/system/system-update*
+usr/lib/tmpfiles.d/00-create-volatile.conf
 usr/lib/tmpfiles.d/etc.conf
 usr/lib/tmpfiles.d/home.conf
 usr/lib/tmpfiles.d/systemd-resolve.conf
 etc/systemd/*.conf
 etc/udev/*.conf
 etc/xdg
+usr/share/factory
 
 # No D-Bus, no user sessions, no desktop, no suspend.
 usr/bin/busctl
@@ -95,9 +96,13 @@ usr/lib/systemd/system/printer.target
 usr/lib/systemd/system/smartcard.target
 usr/lib/systemd/system/sound.target
 usr/lib/systemd/system/usb-gadget.target
+usr/lib/pam.d
 usr/lib/systemd/profile.d
-usr/lib/tmpfiles.d/20-systemd-osc-context.conf
 usr/lib/tmpfiles.d/20-systemd-shell-extra.conf
+usr/share/dbus-1
+usr/share/mime
+usr/share/polkit-1
+etc/profile.d
 
 # Tools for building, debugging or importing that a server does not need.
 usr/bin/importctl
@@ -123,38 +128,32 @@ usr/lib/systemd/systemd-import-fs
 usr/lib/systemd/systemd-importd
 usr/lib/systemd/systemd-keyutil
 usr/lib/systemd/systemd-makefs
-usr/lib/systemd/systemd-measure
 usr/lib/systemd/systemd-network-generator
-usr/lib/systemd/systemd-pcrlock
 usr/lib/systemd/systemd-sbsign
 usr/lib/systemd/systemd-socket-proxyd
 usr/lib/systemd/systemd-time-wait-sync
-usr/lib/systemd/systemd-tpm2-clear
+usr/lib/systemd/systemd-update-helper
 usr/lib/systemd/import-pubring.pgp
 usr/lib/systemd/repart
 usr/lib/systemd/catalog
-usr/lib/pcrlock.d
-usr/lib/nvpcr
 usr/lib/systemd/system/systemd-creds*
 usr/lib/systemd/system/systemd-importd.*
 usr/lib/systemd/system/dbus-org.freedesktop.import1.service
 usr/lib/systemd/system/sockets.target.wants/systemd-creds.socket
 usr/lib/systemd/system/sockets.target.wants/systemd-importd.socket
 usr/lib/systemd/system/sockets.target.wants/systemd-mute-console.socket
-usr/lib/systemd/system/sockets.target.wants/systemd-pcrlock.socket
 usr/lib/systemd/system/sysinit.target.wants/systemd-journal-catalog-update.service
-usr/lib/systemd/system/sysinit.target.wants/systemd-pcrnvdone.service
 usr/lib/systemd/system/system-systemd*console.slice
 usr/lib/systemd/system/systemd-journal-catalog-update.service
 usr/lib/systemd/system/systemd-mute-console*
 usr/lib/systemd/system/systemd-network-generator.service
-usr/lib/systemd/system/systemd-pcrlock*
-usr/lib/systemd/system/systemd-pcrnvdone.service
 usr/lib/systemd/system/systemd-sysupdate*
 usr/lib/systemd/system/systemd-time-wait-sync.service
-usr/lib/systemd/system/systemd-tpm2-clear.service
 usr/lib/systemd/system/systemd-udev-settle.service
 usr/lib/systemd/system/systemd-udev-load-credentials.service
+
+# scripts/assemble takes the boot loader from the recipe systemd-boot and signs it.
+usr/lib/systemd/boot
 
 # Network presets for containers, tunnels and Wi-Fi.
 usr/lib/systemd/network/80-*
@@ -164,6 +163,7 @@ usr/lib/systemd/network/89-*
 usr/lib/sysctl.d/50-*.conf
 
 # Hardware that neither profile has.
+etc/udev/rules.d/touchscreen.rules
 usr/lib/udev/cdrom_id
 usr/lib/udev/dmi_memory_id
 usr/lib/udev/fido_id
