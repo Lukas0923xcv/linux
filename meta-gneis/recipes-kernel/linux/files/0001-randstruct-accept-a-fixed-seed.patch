@@ -1,0 +1,22 @@
+From: Gneis
+Subject: [PATCH] randstruct: accept a fixed seed
+
+The build system passes the seed in RANDSTRUCT_SEED, so that two builds of the
+same sources give the same kernel.
+
+Upstream-Status: Inappropriate [build system specific]
+---
+ scripts/gen-randstruct-seed.sh | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+--- a/scripts/gen-randstruct-seed.sh
++++ b/scripts/gen-randstruct-seed.sh
+@@ -1,7 +1,7 @@
+ #!/bin/sh
+ # SPDX-License-Identifier: GPL-2.0
+ 
+-SEED=$(od -A n -t x8 -N 32 /dev/urandom | tr -d ' \n')
++SEED=${RANDSTRUCT_SEED:-$(od -A n -t x8 -N 32 /dev/urandom | tr -d ' \n')}
+ echo "$SEED" > "$1"
+ HASH=$(echo -n "$SEED" | sha256sum | cut -d" " -f1)
+ echo "#define RANDSTRUCT_HASHED_SEED \"$HASH\"" > "$2"
