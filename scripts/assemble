@@ -1,0 +1,151 @@
+#!/usr/bin/env python3
+"""Turns the output of the Yocto build into a bootable disk image.
+
+usage: assemble --profile vm --input DIR --output DIR [--tools DIR]
+
+The input directory is the one Yocto puts its images in. This step is separate
+from the build because it is the one that signs, and the build must never see a
+private key.
+"""
+import argparse
+import hashlib
+import os
+import shutil
+import subprocess
+import sys
+import tarfile
+import tempfile
+import uuid
+
+REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+MB = 1024 * 1024
+ESP_SIZE = 40 * MB
+ROOT_SIZE = 48 * MB
+
+
+def run(*command, **options):
+    result = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, **options)
+    if result.returncode:
+        sys.exit(f'assemble: {command[0]} failed with {result.returncode}\n{result.stdout}')
+    return result.stdout
+
+
+def unpack_tools(archive, directory):
+    """The programs built by the recipe gneis-tools-native."""
+    with tarfile.open(archive) as tar:
+        tar.extractall(directory, filter='tar')
+    return directory
+
+
+def os_release(tar):
+    with tarfile.open(tar) as archive:
+        for member in archive:
+            if member.name.removeprefix('./') == 'usr/lib/os-release':
+                text, date = archive.extractfile(member).read().decode(), int(member.mtime)
+                break
+        else:
+            sys.exit(f'assemble: {tar} has no usr/lib/os-release')
+    values = {}
+    for line in text.splitlines():
+        key, _, value = line.partition('=')
+        values[key] = value.strip('"')
+    return text, values, date
+
+
+def make_uuid(*parts):
+    """The same content always gets the same IDs, which keeps images reproducible."""
+    digest = hashlib.sha256('/'.join(('gneis', *parts)).encode()).digest()
+    return str(uuid.UUID(bytes=digest[:16], version=4))
+
+
+def command_line(*extra):
+    words = list(extra)
+    with open(os.path.join(REPO, 'image', 'cmdline'), encoding='utf-8') as f:
+        words += [line.strip() for line in f if line.strip() and not line.startswith('#')]
+    return ' '.join(words)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument('--profile', required=True, choices=('vm',))
+    parser.add_argument('--input', required=True)
+    parser.add_argument('--output', required=True)
+    parser.add_argument('--tools', help='directory to use in place of gneis-tools.tar')
+    parser.add_argument('--compression', default='zstd,level=19', help='for the root file system')
+    options = parser.parse_args()
+
+    source = os.path.abspath(options.input)
+    output = os.path.abspath(options.output)
+    root_tar = os.path.join(source, f'gneis-image-{options.profile}-gneis-x86-64.rootfs.tar')
+    release_text, release, date = os_release(root_tar)
+    # The same input has to give the same image, so the clock is not used. FAT
+    # knows no date before 1980.
+    date = max(date, 315532800)
+    os.environ.update(TZ='UTC', LC_ALL='C.UTF-8', SOURCE_DATE_EPOCH=str(date))
+    version, profile = release['VERSION_ID'], release['VARIANT_ID']
+    if profile != options.profile:
+        sys.exit(f'assemble: {root_tar} was built for the profile "{profile}"')
+    os.makedirs(output, exist_ok=True)
+
+    # The container is thrown away after the run, and this directory with it.
+    work = tempfile.mkdtemp(prefix='assemble-')
+
+    def path(*parts):
+        return os.path.join(work, *parts)
+
+    tools = options.tools or unpack_tools(os.path.join(source, 'gneis-tools.tar'), path('tools'))
+    paths = [os.path.join(tools, d) for d in ('usr/bin/python3-native', 'usr/bin', 'usr/sbin')]
+    os.environ['PATH'] = os.pathsep.join(paths + [os.environ['PATH']])
+
+    root = path('root.erofs')
+    run('mkfs.erofs', f'-z{options.compression}', '-C65536', '--quiet', '--tar=f',
+        f'-T{date}', '-U', make_uuid(version, profile, 'root-fs'),
+        root, root_tar)
+    root_uuid = make_uuid(version, profile, 'root')
+
+    with open(path('os-release'), 'w', encoding='utf-8') as f:
+        f.write(release_text)
+    os.makedirs(path('esp', 'EFI', 'Linux'))
+    for target in ('EFI/BOOT/BOOTX64.EFI', 'EFI/systemd/systemd-bootx64.efi'):
+        os.makedirs(os.path.dirname(path('esp', target)), exist_ok=True)
+        shutil.copyfile(os.path.join(source, 'systemd-bootx64.efi'), path('esp', target))
+    os.makedirs(path('esp', 'loader'))
+    shutil.copyfile(os.path.join(REPO, 'image', 'loader.conf'), path('esp', 'loader', 'loader.conf'))
+    uki = path('esp', 'EFI', 'Linux', f'gneis_{version}.efi')
+    run('ukify', 'build', '--linux', os.path.join(source, 'bzImage'), '--stub',
+        os.path.join(source, 'linuxx64.efi.stub'), '--os-release', '@' + path('os-release'),
+        '--cmdline', command_line(f'root=PARTUUID={root_uuid}', 'rootfstype=erofs', 'ro', 'rootwait'),
+        '--output', uki)
+
+    # systemd-repart makes no boot partition below 100 MB, so it gets a finished one.
+    # One sector per cluster keeps it FAT32, which UEFI requires, at this size.
+    for directory, _, files in os.walk(path('esp'), topdown=False):
+        for entry in (*files, '.'):
+            os.utime(os.path.join(directory, entry), (date, date))
+    esp = path('esp.img')
+    run('mkfs.vfat', '-C', '-F', '32', '-S', '512', '-s', '1', '--invariant', '-i',
+        make_uuid(version, profile, 'esp')[:8], '-n', 'ESP', esp, str(ESP_SIZE // 1024))
+    run('mcopy', '-i', esp, '-s', '-m', *(path('esp', entry) for entry in sorted(os.listdir(path('esp')))), '::')
+
+    os.makedirs(path('repart.d'))
+    partitions = {
+        '10-esp': {'Type': 'esp', 'Label': 'esp', 'CopyBlocks': esp,
+                   'SizeMinBytes': ESP_SIZE, 'SizeMaxBytes': ESP_SIZE},
+        '20-root': {'Type': 'root-x86-64', 'Label': f'gneis_{version}', 'UUID': root_uuid, 'CopyBlocks': root,
+                    'ReadOnly': 'yes', 'SizeMinBytes': ROOT_SIZE, 'SizeMaxBytes': ROOT_SIZE},
+    }
+    for file, settings in partitions.items():
+        with open(path('repart.d', file + '.conf'), 'w', encoding='utf-8') as f:
+            f.write('[Partition]\n' + ''.join(f'{key}={value}\n' for key, value in settings.items()))
+    disk = path('disk.raw')
+    run('systemd-repart', '--empty=create', '--size=auto', '--offline=yes', '--dry-run=no', '--no-pager',
+        '--seed=' + make_uuid(version, profile, 'disk'), '--definitions=' + path('repart.d'), disk)
+    target = os.path.join(output, f'gneis-{profile}-{version}.raw')
+    shutil.copyfile(disk, target)
+
+    for file in (root, uki, target):
+        print(f'{os.path.getsize(file) / MB:7.1f} MB  {os.path.basename(file)}')
+
+
+if __name__ == '__main__':
+    main()

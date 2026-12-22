@@ -1,0 +1,14 @@
+# Kernel command line. It becomes part of the signed boot image, so nobody can
+# change it at boot. scripts/assemble adds the root partition.
+
+# Both consoles of a Proxmox VM. Prompts and messages go to the last one as well.
+console=ttyS0
+console=tty0
+quiet
+
+# The host could pass units, files, users and keys as systemd credentials.
+# "gneis" reads its settings from the same place itself and checks them.
+systemd.import_credentials=no
+
+# On metal the machine ID comes from the firmware too, as it does in a VM.
+systemd.machine_id=firmware

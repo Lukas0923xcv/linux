@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
-# Runs bitbake in the pinned kas container. Private keys are never mounted
-# here: the container executes the build scripts of every upstream project.
+# Builds the images. Bitbake runs in the pinned kas container, where private
+# keys are never mounted: it executes the build scripts of every upstream
+# project. A second container without a network makes the disk images.
 #
-#   scripts/build                 build the default targets
-#   scripts/build TARGET...       build other targets
+#   scripts/build                 build everything
+#   scripts/build --assemble      only make the disk images again
+#   scripts/build TARGET...       build some recipes and nothing else
 #   scripts/build --parse         only parse all recipes
 #   scripts/build --shell [CMD]   open a shell, or run CMD in one
 #
@@ -19,10 +21,22 @@ config=kas/gneis.yml
 mkdir -p "$work"/{downloads,sstate}
 
 export KAS_WORK_DIR=$work DL_DIR=$work/downloads SSTATE_DIR=$work/sstate
-export KAS_CONTAINER_IMAGE=${GNEIS_KAS_IMAGE:-ghcr.io/siemens/kas/kas:5.5@sha256:4b210b0be3c887875973c4f4c35470b4ecf3edd2346c9de1bdd33feae5b86e94}
+# shellcheck source=scripts/kas-image disable=SC1091
+. scripts/kas-image
 
 kas=("$(scripts/fetch-tool kas-container)" --repo-ro)
 [[ -n ${GNEIS_CONTAINER_ARGS:-} ]] && kas+=(--runtime-args "$GNEIS_CONTAINER_ARGS")
+
+version=$(sed -n 's/^DISTRO_VERSION = "\(.*\)"/\1/p' meta-gneis/conf/distro/gneis.conf)
+
+assemble() {
+    local image=/work/images/gneis-vm-$version
+    scripts/container tools scripts/assemble --profile vm \
+        --input /work/build/tmp/deploy/images/gneis-x86-64 --output /work/images
+    # QEMU is only in the test bench, so that it need not be compiled.
+    scripts/container test qemu-img convert -f raw -O qcow2 -c "$image.raw" "$image.qcow2"
+    ls -l "$work/images/gneis-vm-$version".*
+}
 
 case ${1:-} in
     --parse)
@@ -36,8 +50,12 @@ case ${1:-} in
             "${kas[@]}" shell "$config"
         fi
         ;;
+    --assemble)
+        assemble
+        ;;
     "")
         "${kas[@]}" build "$config"
+        assemble
         ;;
     -*)
         sed -n '2,/^set /{/^#/s/^# \{0,1\}//p}' "$0" >&2

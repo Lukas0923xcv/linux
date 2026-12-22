@@ -1,0 +1,63 @@
+#!/usr/bin/env bash
+# Runs a command in a container that has this repository at /repo, read-only,
+# the work directory at /work, and no network connection.
+#
+#   scripts/container tools COMMAND...   build image: assembling and signing
+#   scripts/container test COMMAND...    test bench: QEMU, KVM, TAP devices
+#
+# GNEIS_WORK        work directory (default: build/ in this repository)
+# GNEIS_KAS_IMAGE   another build image
+# KAS_CONTAINER_ENGINE   docker or podman (default: docker if there is one)
+set -euo pipefail
+
+root=$(cd "$(dirname "$0")/.." && pwd)
+work=${GNEIS_WORK:-$root/build}
+kind=${1:-}
+[[ $# -gt 1 ]] || { sed -n '2,/^set /{/^#/s/^# \{0,1\}//p}' "$0" >&2; exit 2; }
+shift
+
+engine=${KAS_CONTAINER_ENGINE:-}
+if [[ -z $engine ]]; then
+    engine=podman
+    # Some distributions install Podman under the name docker.
+    if command -v docker >/dev/null && [[ $(docker --version) != *podman* ]]; then
+        engine=docker
+    fi
+fi
+
+mkdir -p "$work"/{images,tests}
+options=(--rm --network none --security-opt label=disable
+         --volume "$root:/repo:ro" --volume "$work:/work" --workdir /repo)
+
+case $kind in
+    tools)
+        # shellcheck source=scripts/kas-image disable=SC1091
+        . "$root/scripts/kas-image"
+        options+=(--user "$(id -u):$(id -g)" --entrypoint '')
+        [[ $engine == podman ]] && options+=(--userns keep-id)
+        exec "$engine" run "${options[@]}" "$KAS_CONTAINER_IMAGE" "$@"
+        ;;
+    test)
+        # The name changes with the file, so a change to it builds a new image.
+        image=gneis-test:$(sha256sum "$root/tests/Containerfile" | cut -c1-12)
+        "$engine" image inspect "$image" >/dev/null 2>&1 ||
+            "$engine" build --tag "$image" --file "$root/tests/Containerfile" "$root/tests"
+        options+=(--cap-add NET_ADMIN --device /dev/net/tun)
+        if [[ -e /dev/kvm ]]; then
+            options+=(--device /dev/kvm)
+        else
+            echo "container: no /dev/kvm, the tests will be very slow" >&2
+        fi
+        # TAP devices need root in the container. The results should still
+        # belong to whoever started it; for rootless Podman that is "root".
+        owner=$(id -u):$(id -g)
+        [[ $engine == podman ]] && owner=0:0
+        # shellcheck disable=SC2016
+        exec "$engine" run "${options[@]}" --env "OWNER=$owner" "$image" bash -c \
+            'status=0; "$@" || status=$?; chown -R "$OWNER" /work/images /work/tests; exit $status' container "$@"
+        ;;
+    *)
+        echo "container: \"$kind\" is neither \"tools\" nor \"test\"" >&2
+        exit 2
+        ;;
+esac

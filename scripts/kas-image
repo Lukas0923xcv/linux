@@ -1,0 +1,3 @@
+# shellcheck shell=bash
+# The build image, for scripts/build and scripts/container.
+export KAS_CONTAINER_IMAGE=${GNEIS_KAS_IMAGE:-ghcr.io/siemens/kas/kas:5.5@sha256:4b210b0be3c887875973c4f4c35470b4ecf3edd2346c9de1bdd33feae5b86e94}
