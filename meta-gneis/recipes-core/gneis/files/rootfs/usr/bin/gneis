@@ -126,7 +126,10 @@ write_network() {
 }
 
 write_firewall() {
-	local subnet
+	local subnet server
+	server=$(log_server)
+	[ -z "$server" ] ||
+		echo "add rule inet gneis clients meta skuid \"systemd-journal-upload\" tcp dport ${server##*:} accept"
 	[ "$(get SSH)" = on ] || return 0
 	for subnet in $(get SSH_FROM); do
 		case $subnet in
@@ -134,6 +137,36 @@ write_firewall() {
 			*) echo "add rule inet gneis services ip saddr $subnet tcp dport 22 accept" ;;
 		esac
 	done
+}
+
+write_certificates() { # the public authorities and those of the owner
+	local file
+	cat /usr/share/ca-certificates/mozilla.crt
+	for file in "$STATE"/config/certificates/*.crt; do
+		[ ! -f "$file" ] || sed -n '/^-----BEGIN CERTIFICATE-----/,/^-----END CERTIFICATE-----/p' "$file"
+	done
+}
+
+log_server() { # HOST:PORT from LOG_URL, by default the port of systemd-journal-remote
+	local server
+	server=$(get LOG_URL)
+	server=${server#https://} server=${server%%/*}
+	case $server in '' | *:*) echo "$server" ;; *) echo "$server:19532" ;; esac
+}
+
+write_log_upload() {
+	local path client=/run/credentials/gneis-log.service/log-client
+	path=$(get LOG_URL)
+	[ -n "$path" ] || return 0
+	path=${path#https://} path=${path%/}
+	case $path in */*) path=/${path#*/} ;; *) path= ;; esac
+	printf '[Upload]\nURL=https://%s\n' "$(log_server)$path"
+	echo "TrustedCertificateFile=/etc/ssl/certs/ca-certificates.crt"
+	if [ -s "$RUN/log-client.key" ]; then
+		printf 'ServerCertificateFile=%s\nServerKeyFile=%s\n' $client.crt $client.key
+	else
+		printf 'ServerCertificateFile=-\nServerKeyFile=-\n'
+	fi
 }
 
 write_sshd_config() {
@@ -168,7 +201,7 @@ write_issue() {
 apply() {
 	local password name file
 	install -d -m 755 "$RUN" "$RUN/firewall.d" /run/systemd/network \
-		/run/systemd/resolved.conf.d /run/systemd/timesyncd.conf.d
+		/run/systemd/journal-upload.conf.d /run/systemd/resolved.conf.d /run/systemd/timesyncd.conf.d
 
 	password=$(get ROOT_PASSWORD)
 	# "*" matches no password. "!" would make sshd refuse the key as well.
@@ -189,7 +222,12 @@ apply() {
 
 	get SSH_KEY | put "$RUN/authorized_keys" 600
 	write_sshd_config | put "$RUN/sshd_config" 600
-	write_firewall | put "$RUN/firewall.d/10-ssh.nft" 600
+	write_firewall | put "$RUN/firewall.d/10-gneis.nft" 600
+	write_certificates | put "$RUN/ca-certificates.crt" 644
+	for name in log-client.crt log-client.key; do
+		{ [ ! -f "$STATE/config/$name" ] || cat "$STATE/config/$name"; } | put "$RUN/$name" 600
+	done
+	write_log_upload | put /run/systemd/journal-upload.conf.d/50-gneis.conf 644
 	write_issue | put "$RUN/issue" 644
 }
 
@@ -197,7 +235,7 @@ apply_now() {
 	apply
 	systemctl reload-or-restart gneis-firewall.service
 	systemctl reload-or-restart systemd-networkd.service systemd-resolved.service
-	systemctl restart systemd-timesyncd.service
+	systemctl restart gneis-log.service systemd-timesyncd.service
 	if [ "$(get SSH)" = on ]; then
 		systemctl start sshdgenkeys.service sshd.socket
 	else
@@ -370,6 +408,9 @@ status() {
 		echo "SSH           on for $(get SSH_FROM)"
 	else
 		echo "SSH           off"
+	fi
+	if [ -n "$(get LOG_URL)" ]; then
+		echo "Log server    $(log_server), $(systemctl show -P SubState gneis-log.service)"
 	fi
 	if systemctl --quiet is-active gneis-firewall.service; then
 		echo "Firewall      on"

@@ -52,7 +52,7 @@ table inet gneis {
 		meta skuid "systemd-network" udp sport 68 udp dport 67 accept
 		meta skuid "systemd-network" ip6 daddr { fe80::/10, ff02::1:2 } udp sport 546 udp dport 547 accept
 		jump clients
-		limit rate 6/minute burst 10 packets log prefix "gneis drop out: " level info
+		limit rate 6/minute burst 10 packets log prefix "gneis drop out: " level info flags skuid
 		counter
 	}
 }

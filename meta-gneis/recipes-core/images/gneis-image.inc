@@ -7,6 +7,7 @@ IMAGE_INSTALL = "\
     base-files \
     base-passwd \
     busybox \
+    ca-certificates \
     e2fsprogs-e2fsck \
     e2fsprogs-mke2fs \
     gneis-base \

@@ -1,7 +1,8 @@
-# The complete list of what starts by itself. sshd.socket is on it, but it only
-# starts once "gneis ssh enable" or SSH=on has written its configuration.
+# The complete list of what starts by itself. gneis-log.service and sshd.socket
+# are on it, but only start once "gneis" has written their configuration.
 enable getty@.service
 enable gneis-firewall.service
+enable gneis-log.service
 enable gneis-power.service
 enable gneis-settings.service
 enable sshd.socket

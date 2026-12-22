@@ -1,0 +1,50 @@
+[Unit]
+Description=Send the journal to the log server
+Documentation=man:systemd-journal-upload(8)
+# "gneis apply" writes this file. It is empty without LOG_URL.
+ConditionFileNotEmpty=/run/systemd/journal-upload.conf.d/50-gneis.conf
+After=network.target
+# The log server may be away for days. Nothing is lost until the journal here
+# reaches its size limit.
+StartLimitIntervalSec=0
+
+[Service]
+ExecStart=/usr/lib/systemd/systemd-journal-upload --save-state
+Restart=always
+RestartSec=1
+RestartSteps=6
+RestartMaxDelaySec=60
+WatchdogSec=3min
+User=systemd-journal-upload
+SupplementaryGroups=systemd-journal
+StateDirectory=systemd/journal-upload
+LoadCredential=log-client.crt:/run/gneis/log-client.crt
+LoadCredential=log-client.key:/run/gneis/log-client.key
+
+AppArmorProfile=gneis-log
+CapabilityBoundingSet=
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+NoNewPrivileges=yes
+PrivateDevices=yes
+PrivateTmp=disconnected
+ProtectClock=yes
+ProtectControlGroups=yes
+ProtectHome=yes
+ProtectHostname=yes
+ProtectKernelLogs=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+ProtectProc=invisible
+ProtectSystem=strict
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

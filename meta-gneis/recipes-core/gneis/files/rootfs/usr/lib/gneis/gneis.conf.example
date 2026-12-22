@@ -20,5 +20,11 @@ SSH=off
 SSH_KEY=
 SSH_FROM=
 
+# Server that gets a copy of the journal: systemd-journal-remote with HTTPS, for
+# example https://log.example.net. If its certificate comes from an authority of
+# your own, put that one into /etc/gneis/certificates/NAME.crt. A certificate for
+# this system goes into /etc/gneis/log-client.crt and log-client.key.
+LOG_URL=
+
 # Password hash for the local console, from: mkpasswd -m yescrypt
 ROOT_PASSWORD=

@@ -15,6 +15,7 @@ In `gneis-image-vm`.
 | --- | --- |
 | base-files | Directories, `/etc/profile`, `/etc/hosts` and the mount points |
 | busybox | Shell, login and the usual small programs in one binary |
+| ca-certificates | Public certificate authorities, to check the servers for logs, updates and modules |
 | e2fsprogs-e2fsck | Checks and repairs the file system of `/var` before it is mounted |
 | e2fsprogs-mke2fs | Makes the file system of `/var` at the first start |
 | glibc-binary-localedata-c | The C.UTF-8 locale, so that umlauts work on the console and over SSH |

@@ -30,6 +30,9 @@ RESOLV_CONF = "stub-resolv"
 # system.conf.d/gneis.conf has the watchdog settings.
 WATCHDOG_TIMEOUT = ""
 
+# gneis-log.service takes its place, with a sandbox and endless retries.
+SYSTEMD_SERVICE:${PN}-journal-upload = ""
+
 # BusyBox provides getty. There is no swap, no serial getty config to generate
 # and no writable directory on the root file system to bind.
 RDEPENDS:${PN}:remove = "util-linux-agetty util-linux-fsck util-linux-swaponoff util-linux-mkswap \
