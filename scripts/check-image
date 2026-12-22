@@ -1,18 +1,70 @@
 #!/usr/bin/env python3
-"""Checks the output of the Yocto build before an image is made from it.
+"""Checks what the Yocto build made before an image is signed.
 
 usage: check-image DIRECTORY
 
-PACKAGES.md has to list every package of every image, and no others.
+The directory is the one Yocto puts its images in. Each check prints what it
+found and the run ends with an error if there was anything:
+
+  packages  PACKAGES.md lists every package of every image, and no others
+  programs  compiler and linker flags, and all libraries are there
+  services  the sandbox of every service, rated by systemd-analyze security
+  kernel    kernel configuration, command line and sysctl settings, compared
+            with the recommendations of kernel-hardening-checker
 """
 import argparse
 import glob
+import json
 import os
 import re
+import subprocess
 import sys
+import tarfile
+import tempfile
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+MACHINE = 'gneis-x86-64'
 
+# Higher is worse. systemd itself calls everything up to 5 "OK".
+EXPOSURE = 4.5
+# These three start the shell of the admin, who has to be able to do everything.
+# The part of sshd that talks to strangers has an AppArmor profile.
+NOT_SANDBOXED = {'getty@.service', 'serial-getty@.service', 'sshd@.service'}
+
+# What kernel-hardening-checker recommends and Gneis does differently.
+KERNEL_EXCEPTIONS = {
+    'CONFIG_LSM_MMAP_MIN_ADDR': 'only exists with SELinux, DEFAULT_MMAP_MIN_ADDR has the same value',
+    'CONFIG_MODULE_SIG_ALL': 'modules are signed outside of the build, MODULE_SIG_FORCE refuses all others',
+    'CONFIG_CFI_CLANG': 'only with Clang, and Yocto builds the kernel with GCC',
+    'CONFIG_CFI_PERMISSIVE': 'only with Clang',
+    'CONFIG_CFI_AUTO_DEFAULT': 'only with Clang',
+    'cfi': 'only with Clang',
+    'CONFIG_MODULES': 'drivers and what containers need, signed with the key of the owner',
+    'kernel.modules_disabled': 'a module of Gneis can be added while the system runs',
+    'CONFIG_FB': 'the console on a screen, for the login without a network',
+    'CONFIG_VT': 'the same',
+    'CONFIG_USER_NS': 'for containers, user.max_user_namespaces is 0 without them',
+    'CONFIG_BPF_SYSCALL': 'systemd limits the devices of a service with it, only root may use it',
+    'nosmt': '"mitigations=auto,nosmt" does this on processors that need it',
+}
+# These protections are on unless the command line turns them off. The checker
+# wants to see each of them there.
+ON_BY_DEFAULT = 'FAIL: is off, not found'
+
+
+def output(*command):
+    result = subprocess.run(command, capture_output=True, text=True, check=False)
+    if result.returncode:
+        sys.exit(f'check-image: {command[0]} failed with {result.returncode}\n{result.stdout[-2000:]}{result.stderr}')
+    return result.stdout
+
+
+def unpack(archive, directory):
+    with tarfile.open(archive) as tar:
+        tar.extractall(directory, filter='tar')
+
+
+# Packages ----------------------------------------------------------------------
 
 def listed_packages():
     """PACKAGES.md as a dictionary from image to packages. The text above a table names its images."""
@@ -26,31 +78,152 @@ def listed_packages():
     return images
 
 
-def check_packages(directory):
-    listed = listed_packages()
-    manifests = glob.glob(os.path.join(glob.escape(directory), '*-gneis-x86-64.rootfs.manifest'))
-    if not manifests:
-        yield f'no manifest in {directory}'
-    for manifest in sorted(manifests):
-        image = os.path.basename(manifest).removesuffix('-gneis-x86-64.rootfs.manifest')
-        with open(manifest, encoding='utf-8') as f:
-            installed = {line.split()[0] for line in f if line.strip()}
-        names = listed.get(image, [])
-        for name in sorted(installed.difference(names)):
-            yield f'{image}: {name} is not in PACKAGES.md'
-        for name in sorted(set(names) - installed):
-            yield f'{image}: {name} is in PACKAGES.md, but not in the image'
-        for name in sorted({name for name in names if names.count(name) > 1}):
-            yield f'{image}: {name} is in PACKAGES.md twice'
+def check_packages(image, manifest):
+    names = listed_packages().get(image, [])
+    with open(manifest, encoding='utf-8') as f:
+        installed = {line.split()[0] for line in f if line.strip()}
+    for name in sorted(installed.difference(names)):
+        yield f'{name} is not in PACKAGES.md'
+    for name in sorted(set(names) - installed):
+        yield f'{name} is in PACKAGES.md, but not in the image'
+    for name in sorted({name for name in names if names.count(name) > 1}):
+        yield f'{name} is in PACKAGES.md twice'
+
+
+# Programs and libraries ----------------------------------------------------------
+
+def elf_files(root):
+    from elftools.elf.elffile import ELFFile
+    for directory, _, files in os.walk(root):
+        for name in sorted(files):
+            path = os.path.join(directory, name)
+            if not os.path.islink(path):
+                with open(path, 'rb') as f:
+                    if f.read(4) == b'\x7fELF':
+                        f.seek(0)
+                        yield path.removeprefix(root), ELFFile(f)
+
+
+def check_programs(root):
+    from elftools.elf.enums import ENUM_DT_FLAGS, ENUM_DT_FLAGS_1
+    libraries = {name for _, _, names in os.walk(root) for name in names if '.so' in name}
+    count = 0
+    for name, elf in elf_files(root):
+        if elf['e_type'] == 'ET_REL':
+            continue  # a kernel module
+        count += 1
+        segments = {segment['p_type']: segment for segment in elf.iter_segments()}
+        tags = [(tag.entry.d_tag, tag) for tag in segments['PT_DYNAMIC'].iter_tags()] if 'PT_DYNAMIC' in segments else []
+        values = {kind: tag.entry.d_val for kind, tag in tags}
+        flags, flags_1 = values.get('DT_FLAGS', 0), values.get('DT_FLAGS_1', 0)
+        notes = [note for segment in elf.iter_segments('PT_NOTE') for note in segment.iter_notes()]
+        features = [entry['pr_data'] for note in notes if note['n_type'] == 'NT_GNU_PROPERTY_TYPE_0'
+                    for entry in note['n_desc'] if entry['pr_type'] == 'GNU_PROPERTY_X86_FEATURE_1_AND']
+
+        if elf['e_type'] != 'ET_DYN':
+            yield f'{name}: always at the same address (not position-independent)'
+        if 'PT_GNU_RELRO' not in segments or not (flags & ENUM_DT_FLAGS['DF_BIND_NOW'] or flags_1 & ENUM_DT_FLAGS_1['DF_1_NOW']):
+            yield f'{name}: the table of imported functions stays writable (no full RELRO)'
+        if 'PT_GNU_STACK' not in segments or any(segment['p_flags'] & 3 == 3 for segment in elf.iter_segments()):
+            yield f'{name}: has memory that is writable and executable'
+        if 'DT_TEXTREL' in values or flags & ENUM_DT_FLAGS['DF_TEXTREL']:
+            yield f'{name}: has code that is changed while it is loaded'
+        if features != [3]:
+            yield f'{name}: built without control flow protection'
+        for kind, tag in tags:
+            if kind in ('DT_RPATH', 'DT_RUNPATH') and getattr(tag, kind[3:].lower()) != '/usr/lib/systemd':
+                yield f'{name}: looks for libraries in {getattr(tag, kind[3:].lower())}'
+            if kind == 'DT_NEEDED' and tag.needed not in libraries:
+                yield f'{name}: needs {tag.needed}, which is not there'
+        # systemd lists the libraries that it loads when it needs them.
+        for note in notes:
+            if note['n_name'] == 'FDO' and note['n_type'] == 0x407c0c0a:
+                for entry in json.loads(note['n_descdata'].rstrip(b'\0')):
+                    if not libraries.intersection(entry['soname']):
+                        yield f'{name}: may load {" or ".join(entry["soname"])}, which is not there ({entry["description"]})'
+    if not count:
+        yield 'no programs found, the check itself is broken'
+
+
+# Services ----------------------------------------------------------------------
+
+def check_services(root):
+    directory = os.path.join(root, 'usr/lib/systemd/system')
+    units = []
+    for name in sorted(os.listdir(directory)):
+        path = os.path.join(directory, name)
+        if name.endswith('.service') and not os.path.islink(path) and name not in NOT_SANDBOXED:
+            text = ''
+            for file in (path, *sorted(glob.glob(glob.escape(path) + '.d/*.conf'))):
+                with open(file, encoding='utf-8') as f:
+                    text += f.read()
+            if re.search(r'^ExecStart=.', text, re.M):
+                units.append(name)
+    text = output('systemd-analyze', 'security', '--offline=true', f'--root={root}', '--no-pager', *units)
+    rated = re.findall(r'Overall exposure level for (\S+): ([\d.]+)', text)
+    if len(rated) != len(units) or not units:
+        sys.exit('check-image: cannot read the output of systemd-analyze')
+    for name, rating in rated:
+        if float(rating) > EXPOSURE:
+            yield f'{name}: exposure {rating}, the limit is {EXPOSURE}'
+
+
+# Kernel ------------------------------------------------------------------------
+
+def check_kernel(directory, root):
+    with open(os.path.join(REPO, 'image', 'cmdline'), encoding='utf-8') as f:
+        words = [line.strip() for line in f if line.strip() and not line.startswith('#')]
+    with tempfile.TemporaryDirectory() as work:
+        cmdline, sysctl = os.path.join(work, 'cmdline'), os.path.join(work, 'sysctl')
+        with open(cmdline, 'w', encoding='utf-8') as f:
+            f.write(' '.join(words) + '\n')
+        with open(sysctl, 'w', encoding='utf-8') as f:
+            for file in sorted(glob.glob(os.path.join(glob.escape(root), 'usr/lib/sysctl.d/*.conf'))):
+                with open(file, encoding='utf-8') as source:
+                    for line in source:
+                        if '=' in line and line[0] not in '#;':
+                            f.write(line.lstrip('-'))
+        results = json.loads(output('kernel-hardening-checker', '-m', 'json', '-c',
+                                    os.path.join(directory, f'kernel-config-{MACHINE}'), '-l', cmdline, '-s', sysctl))
+    failed = {result['option_name']: result for result in results
+              if not result['check_result_bool'] and result['check_result'] != ON_BY_DEFAULT}
+    for name, result in sorted(failed.items()):
+        if name not in KERNEL_EXCEPTIONS:
+            yield f'{name}: {result["check_result"].removeprefix("FAIL: ")}, recommended is "{result["expected"]}"'
+    for name in sorted(set(KERNEL_EXCEPTIONS) - set(failed)):
+        yield f'{name}: is as recommended, so check-image needs no exception for it'
+    if len(results) < 300:
+        yield 'only few options were compared, the check itself is broken'
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('directory')
+    parser.add_argument('--tools', help='directory to use in place of gneis-tools.tar')
     options = parser.parse_args()
-    problems = list(check_packages(options.directory))
-    for problem in problems:
-        print(f'check-image: {problem}', file=sys.stderr)
+    directory = os.path.abspath(options.directory)
+    images = sorted(glob.glob(os.path.join(glob.escape(directory), f'gneis-*-{MACHINE}.rootfs.manifest')))
+    if not images:
+        sys.exit(f'check-image: no image in {directory}')
+    problems = 0
+    with tempfile.TemporaryDirectory(prefix='check-') as work:
+        tools = options.tools
+        if not tools:
+            tools = os.path.join(work, 'tools')
+            unpack(os.path.join(directory, 'gneis-tools.tar'), tools)
+        paths = [os.path.join(tools, d) for d in ('usr/bin/python3-native', 'usr/bin', 'usr/sbin')]
+        os.environ['PATH'] = os.pathsep.join(paths + [os.environ['PATH']])
+        # pyelftools comes with them too.
+        sys.path += glob.glob(os.path.join(glob.escape(tools), 'usr/lib/python3*/site-packages'))
+        for manifest in images:
+            image = os.path.basename(manifest).removesuffix(f'-{MACHINE}.rootfs.manifest')
+            root = os.path.join(work, image)
+            unpack(manifest.removesuffix('manifest') + 'tar', root)
+            for problem in (*check_packages(image, manifest), *check_programs(root), *check_services(root),
+                            *check_kernel(directory, root)):
+                print(f'{image}: {problem}', file=sys.stderr)
+                problems += 1
+    print(f'check-image: {len(images)} images, {problems} problems')
     return 1 if problems else 0
 
 

@@ -64,3 +64,8 @@ do_configure:append() {
 		${STAGING_DATADIR_NATIVE}/keymaps/i386/qwertz/de_CH-latin1.map.gz \
 		> ${S}/drivers/tty/vt/defkeymap.c_shipped
 }
+
+# scripts/check-image compares it with the recommendations for a hardened kernel.
+do_deploy:append() {
+	install -m 0644 ${B}/.config ${DEPLOYDIR}/kernel-config-${MACHINE}
+}

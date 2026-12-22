@@ -57,6 +57,8 @@ case $kind in
         # shellcheck source=scripts/kas-image disable=SC1091
         . "$root/scripts/kas-image"
         as_caller
+        # systemd-analyze puts temporary files into /run/systemd.
+        options+=(--tmpfs /run:mode=1777)
         if [[ $kind == sign ]]; then
             [[ -d $keys ]] || { echo "container: there are no keys yet, run: make keys" >&2; exit 1; }
             check_keys
