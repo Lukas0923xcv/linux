@@ -15,16 +15,21 @@ In `gneis-image-vm`.
 | --- | --- |
 | base-files | Directories, `/etc/profile`, `/etc/hosts` and the mount points |
 | busybox | Shell, login and the usual small programs in one binary |
+| e2fsprogs-e2fsck | Checks and repairs the file system of `/var` before it is mounted |
+| e2fsprogs-mke2fs | Makes the file system of `/var` at the first start |
 | glibc-binary-localedata-c | The C.UTF-8 locale, so that umlauts work on the console and over SSH |
 | gneis-base | The command `gneis`, settings, firewall and units of this system |
 | kmod | Loads kernel modules when a device or a module of Gneis needs one |
 | libblkid1 | Tells systemd what is on a partition |
 | libc6 | C library |
+| libcom-err2 | Error messages of the two e2fsprogs programs |
 | libcrypt2 | Checks the password hash at the console login |
 | libcrypto3 | Cryptography for OpenSSH, systemd and disk encryption |
 | libcryptsetup12 | Opens the encrypted `/var` and checks signed module images |
 | libcurl4 | HTTPS for updates and for sending the journal to a log server |
 | libdevmapper | Sets up the encrypted `/var` and verified images in the kernel |
+| libe2p2 | Names of file system features, for mke2fs |
+| libext2fs2 | The ext4 code that e2fsck and mke2fs share |
 | libfdisk1 | Partition table, for systemd-repart |
 | libjson-c5 | Reads the LUKS2 header, for libcryptsetup |
 | libkmod2 | Loads kernel modules, for systemd and udev |
@@ -36,6 +41,9 @@ In `gneis-image-vm`.
 | libseccomp | Limits the system calls of each service |
 | libssl3 | TLS, for libcurl |
 | libsystemd-shared | Common code of the systemd programs |
+| libtss2 | Commands to the TPM, for systemd-cryptsetup and systemd-repart |
+| libtss2-mu0 | Encodes these commands |
+| libtss2-tcti-device0 | Sends them to the TPM device of the kernel |
 | libudev1 | Waits for new devices, for libdevmapper |
 | libuuid1 | Partition IDs, for libcryptsetup and libfdisk |
 | libz1 | Decompresses downloads, for libcurl and systemd-pull |
