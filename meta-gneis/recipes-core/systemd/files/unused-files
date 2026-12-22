@@ -104,6 +104,21 @@ usr/share/mime
 usr/share/polkit-1
 etc/profile.d
 
+# The TPM only unlocks the disk. These parts extend PCR 15, which has to be zero
+# until then, or keep records that nothing here reads.
+usr/lib/systemd/system-generators/systemd-tpm2-generator
+usr/lib/systemd/systemd-measure
+usr/lib/systemd/systemd-pcr*
+usr/lib/systemd/systemd-tpm2*
+usr/lib/systemd/system/systemd-pcr*
+usr/lib/systemd/system/systemd-tpm2*
+usr/lib/systemd/system/*.wants/systemd-pcr*
+usr/lib/systemd/system/*.wants/systemd-tpm2*
+usr/lib/systemd/system/storage-target-mode.target.wants
+usr/lib/systemd/system/tpm2.target
+usr/lib/pcrlock.d
+usr/lib/nvpcr
+
 # Tools for building, debugging or importing that a server does not need.
 usr/bin/importctl
 usr/bin/systemd-ac-power

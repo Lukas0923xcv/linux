@@ -38,11 +38,20 @@ repos:
       meta-networking:
       meta-webserver:
 
+  meta-security:
+    url: https://git.yoctoproject.org/meta-security
+    branch: wrynose
+    commit: 3b3a25cf5d2dc252815b182daa0dbd6c9fb65d91
+    layers:
+      meta-tpm:
+
 local_conf_header:
   gneis: |
     CONF_VERSION = "2"
     # The hashes belong to the shared objects and outlive the build directory.
     BB_HASHSERVE_DB_DIR = "${SSTATE_DIR}"
+    # Public certificates, copied there by scripts/build.
+    GNEIS_CERTIFICATES = "${TOPDIR}/../certificates"
     # Keeps a full build below about 40 GB.
     INHERIT += "rm_work"
     BB_DISKMON_DIRS = "\

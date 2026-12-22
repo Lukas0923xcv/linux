@@ -7,9 +7,11 @@ SRC_URI += "file://unused-files"
 PACKAGECONFIG = "cryptsetup efi importd journal-upload kmod link-udev-shared networkd \
                  no-dns-fallback no-ntp-fallback nss openssl pni-names randomseed repart \
                  resolved seccomp serial-getty-generator set-time-epoch sysext timesyncd \
-                 xz zlib zstd"
+                 tpm2 xz zlib zstd"
 # importd only brings systemd-pull here, which does not use GLib.
 PACKAGECONFIG[importd] = "-Dimportd=enabled,-Dimportd=disabled"
+# The package tpm2-tss only has an account and rules for a service that is not here.
+PACKAGECONFIG[tpm2] = "-Dtpm2=enabled,-Dtpm2=disabled,tpm2-tss,libtss2 libtss2-mu libtss2-tcti-device"
 
 EXTRA_OEMESON += "-Dsysupdate=enabled -Dsysupdated=disabled \
                   -Ddefault-mdns=no -Ddefault-llmnr=no \

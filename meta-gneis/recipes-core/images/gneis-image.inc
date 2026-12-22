@@ -7,6 +7,8 @@ IMAGE_INSTALL = "\
     base-files \
     base-passwd \
     busybox \
+    e2fsprogs-e2fsck \
+    e2fsprogs-mke2fs \
     gneis-base \
     libnss-systemd \
     nftables \

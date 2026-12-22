@@ -1,4 +1,5 @@
-PACKAGECONFIG:class-target = "blkid internal-argon2 kernel_crypto keyring luks2 openssl"
+# Argon2 comes from OpenSSL like everything else.
+PACKAGECONFIG:class-target = "blkid kernel_crypto keyring luks2 openssl"
 # The recipe still has the defaults of cryptsetup 2.3.
 LUKS2_PBKDF = "argon2id"
 
