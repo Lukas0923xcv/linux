@@ -10,6 +10,7 @@
 #   scripts/build --shell [CMD]   open a shell, or run CMD in one
 #
 # GNEIS_WORK            work directory (default: build/ in this repository)
+# GNEIS_KEYS            directory of the keys (default: ~/.local/share/gneis/keys)
 # GNEIS_KAS_IMAGE       another build container
 # GNEIS_CONTAINER_ARGS  extra arguments for docker or podman run
 set -euo pipefail
@@ -17,8 +18,13 @@ set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 cd "$root"
 work=${GNEIS_WORK:-$root/build}
+keys=${GNEIS_KEYS:-$HOME/.local/share/gneis/keys}
 config=kas/gneis.yml
-mkdir -p "$work"/{downloads,sstate}
+mkdir -p "$work"/{certificates,downloads,sstate}
+# The kernel is built with this one. Nothing else in the build knows the keys.
+if [[ -r $keys/module.crt ]] && ! cmp -s "$keys/module.crt" "$work/certificates/module.crt"; then
+    install -m 644 "$keys/module.crt" "$work/certificates/module.crt"
+fi
 
 export KAS_WORK_DIR=$work DL_DIR=$work/downloads SSTATE_DIR=$work/sstate
 # shellcheck source=scripts/kas-image disable=SC1091
@@ -32,9 +38,12 @@ version=$(sed -n 's/^DISTRO_VERSION = "\(.*\)"/\1/p' meta-gneis/conf/distro/gnei
 assemble() {
     local image=/work/images/gneis-vm-$version input=/work/build/tmp/deploy/images/gneis-x86-64
     scripts/container tools scripts/check-image "$input"
-    scripts/container tools scripts/assemble --profile vm --input "$input" --output /work/images
-    # QEMU is only in the test bench, so that it need not be compiled.
-    scripts/container test qemu-img convert -f raw -O qcow2 -c "$image.raw" "$image.qcow2"
+    scripts/container sign scripts/assemble --profile vm --keys /keys --input "$input" --output /work/images
+    # QEMU is only in the test bench, so that it need not be compiled. The free
+    # space takes no room in the file. The system uses all of it at the first start.
+    scripts/container test bash -c '
+        qemu-img convert -f raw -O qcow2 -c "$1.raw" "$1.qcow2" &&
+        qemu-img resize -q "$1.qcow2" 8G' resize "$image"
     ls -l "$work/images/gneis-vm-$version".*
 }
 

@@ -2,7 +2,8 @@
 # Runs a command in a container that has this repository at /repo, read-only,
 # the work directory at /work, and no network connection.
 #
-#   scripts/container tools COMMAND...   assemble and sign, with the keys at /keys
+#   scripts/container tools COMMAND...   the build image, without keys
+#   scripts/container sign COMMAND...    the same with the keys at /keys, read-only
 #   scripts/container keys COMMAND...    make keys, the only one that can write them
 #   scripts/container test COMMAND...    test bench: QEMU, KVM, TAP devices, no keys
 #
@@ -52,13 +53,16 @@ check_keys() {
 }
 
 case $kind in
-    tools)
+    tools|sign)
         # shellcheck source=scripts/kas-image disable=SC1091
         . "$root/scripts/kas-image"
         as_caller
-        [[ -d $keys ]] || { echo "container: there are no keys yet, run: make keys" >&2; exit 1; }
-        check_keys
-        exec "$engine" run "${options[@]}" --volume "$keys:/keys:ro" "$KAS_CONTAINER_IMAGE" "$@"
+        if [[ $kind == sign ]]; then
+            [[ -d $keys ]] || { echo "container: there are no keys yet, run: make keys" >&2; exit 1; }
+            check_keys
+            options+=(--volume "$keys:/keys:ro")
+        fi
+        exec "$engine" run "${options[@]}" "$KAS_CONTAINER_IMAGE" "$@"
         ;;
     keys)
         test_image
@@ -84,7 +88,7 @@ case $kind in
             'status=0; "$@" || status=$?; chown -R "$OWNER" /work/images /work/tests; exit $status' container "$@"
         ;;
     *)
-        echo "container: \"$kind\" is not \"tools\", \"keys\" or \"test\"" >&2
+        echo "container: \"$kind\" is not \"tools\", \"sign\", \"keys\" or \"test\"" >&2
         exit 2
         ;;
 esac

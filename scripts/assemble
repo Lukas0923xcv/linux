@@ -1,16 +1,22 @@
 #!/usr/bin/env python3
-"""Turns the output of the Yocto build into a bootable disk image.
+"""Turns the output of the Yocto build into a signed, bootable disk image.
 
-usage: assemble --profile vm --input DIR --output DIR [--tools DIR]
+usage: assemble --profile vm --input DIR --output DIR --keys DIR [--tools DIR]
 
 The input directory is the one Yocto puts its images in. This step is separate
 from the build because it is the one that signs, and the build must never see a
 private key.
+
+The firmware checks the signature of the boot loader and of the kernel image.
+The kernel image contains the root hash, and with it the kernel checks every
+block of the root file system.
 """
 import argparse
 import hashlib
+import json
 import os
 import shutil
+import struct
 import subprocess
 import sys
 import tarfile
@@ -21,12 +27,13 @@ REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 MB = 1024 * 1024
 ESP_SIZE = 40 * MB
 ROOT_SIZE = 48 * MB
+VERITY_SIZE = 1 * MB
 
 
-def run(*command, **options):
-    result = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, **options)
+def run(*command):
+    result = subprocess.run(command, capture_output=True, text=True, check=False)
     if result.returncode:
-        sys.exit(f'assemble: {command[0]} failed with {result.returncode}\n{result.stdout}')
+        sys.exit(f'assemble: {command[0]} failed with {result.returncode}\n{result.stdout}{result.stderr}')
     return result.stdout
 
 
@@ -65,11 +72,60 @@ def command_line(*extra):
     return ' '.join(words)
 
 
+class Assembler:
+    def __init__(self, work, keys, version, profile):
+        self.work, self.keys, self.version, self.profile = work, keys, version, profile
+
+    def path(self, *parts):
+        return os.path.join(self.work, *parts)
+
+    def uuid(self, name):
+        return make_uuid(self.version, self.profile, name)
+
+    def signing_options(self, name='db'):
+        return ['--private-key', os.path.join(self.keys, f'{name}.key'),
+                '--certificate', os.path.join(self.keys, f'{name}.crt')]
+
+    def repart(self, name, partitions, *options):
+        """Makes a disk with these partitions and returns what systemd-repart says about them."""
+        definitions = self.path(name + '.d')
+        os.makedirs(definitions)
+        for number, settings in enumerate(partitions, 1):
+            with open(os.path.join(definitions, f'{number:02}.conf'), 'w', encoding='utf-8') as f:
+                f.write('[Partition]\n' + ''.join(f'{key}={value}\n' for key, value in settings.items()))
+        disk = self.path(name)
+        output = run('systemd-repart', '--empty=create', '--size=auto', '--offline=yes', '--dry-run=no', '--no-pager',
+                     '--seed=' + self.uuid('disk'), '--definitions=' + definitions, '--json=short', *options, disk)
+        return disk, json.loads(output)
+
+    def verity(self, root):
+        """Makes the hash tree for the root file system. Returns the partition with
+        the tree, the IDs of both partitions and the table for the kernel."""
+        common = {'Type': 'root-x86-64', 'VerityMatchKey': 'root', 'Label': f'gneis_{self.version}'}
+        _, partitions = self.repart('verity.raw', [
+            common | {'Verity': 'data', 'CopyBlocks': root, 'SplitName': 'data'},
+            common | {'Type': 'root-x86-64-verity', 'Verity': 'hash', 'SplitName': 'hash', 'SizeMinBytes': VERITY_SIZE},
+        ], '--split=yes')
+        root_hash = partitions[0]['roothash']
+        tree = self.path('verity.hash.raw')
+        with open(tree, 'rb') as f:
+            fields = struct.unpack('<8sII16s32sIIQH6s256s', f.read(344))
+        magic, _, _, _, algorithm, data_block, hash_block, blocks, salt_size, _, salt = fields
+        assert magic == b'verity\0\0' and algorithm.rstrip(b'\0') == b'sha256' and data_block == hash_block == 4096
+        assert blocks * data_block == os.path.getsize(root)
+        # systemd's rule: the root hash is the ID of the two partitions.
+        data_uuid, hash_uuid = (str(uuid.UUID(root_hash[i:i + 32])) for i in (0, 32))
+        table = (f'root,,,ro,0 {blocks * 8} verity 1 PARTUUID={data_uuid} PARTUUID={hash_uuid} 4096 4096 '
+                 f'{blocks} 1 sha256 {root_hash} {salt[:salt_size].hex()} 1 panic_on_corruption')
+        return tree, data_uuid, hash_uuid, table
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('--profile', required=True, choices=('vm',))
     parser.add_argument('--input', required=True)
     parser.add_argument('--output', required=True)
+    parser.add_argument('--keys', required=True)
     parser.add_argument('--tools', help='directory to use in place of gneis-tools.tar')
     parser.add_argument('--compression', default='zstd,level=19', help='for the root file system')
     options = parser.parse_args()
@@ -89,9 +145,8 @@ def main():
 
     # The container is thrown away after the run, and this directory with it.
     work = tempfile.mkdtemp(prefix='assemble-')
-
-    def path(*parts):
-        return os.path.join(work, *parts)
+    build = Assembler(work, os.path.abspath(options.keys), version, profile)
+    path = build.path
 
     tools = options.tools or unpack_tools(os.path.join(source, 'gneis-tools.tar'), path('tools'))
     paths = [os.path.join(tools, d) for d in ('usr/bin/python3-native', 'usr/bin', 'usr/sbin')]
@@ -99,23 +154,33 @@ def main():
 
     root = path('root.erofs')
     run('mkfs.erofs', f'-z{options.compression}', '-C65536', '--quiet', '--tar=f',
-        f'-T{date}', '-U', make_uuid(version, profile, 'root-fs'),
-        root, root_tar)
-    root_uuid = make_uuid(version, profile, 'root')
+        f'-T{date}', '-U', build.uuid('root-fs'), root, root_tar)
+    tree, data_uuid, hash_uuid, table = build.verity(root)
 
     with open(path('os-release'), 'w', encoding='utf-8') as f:
         f.write(release_text)
     os.makedirs(path('esp', 'EFI', 'Linux'))
+    loader = path('systemd-bootx64.efi')
+    run('systemd-sbsign', 'sign', *build.signing_options(), '--output', loader,
+        os.path.join(source, 'systemd-bootx64.efi'))
     for target in ('EFI/BOOT/BOOTX64.EFI', 'EFI/systemd/systemd-bootx64.efi'):
         os.makedirs(os.path.dirname(path('esp', target)), exist_ok=True)
-        shutil.copyfile(os.path.join(source, 'systemd-bootx64.efi'), path('esp', target))
-    os.makedirs(path('esp', 'loader'))
+        shutil.copyfile(loader, path('esp', target))
+    os.makedirs(path('esp', 'loader', 'keys', 'auto'))
     shutil.copyfile(os.path.join(REPO, 'image', 'loader.conf'), path('esp', 'loader', 'loader.conf'))
+    for name in ('PK', 'KEK', 'db'):
+        shutil.copyfile(os.path.join(build.keys, f'{name}.auth'), path('esp', 'loader', 'keys', 'auto', f'{name}.auth'))
     uki = path('esp', 'EFI', 'Linux', f'gneis_{version}.efi')
     run('ukify', 'build', '--linux', os.path.join(source, 'bzImage'), '--stub',
         os.path.join(source, 'linuxx64.efi.stub'), '--os-release', '@' + path('os-release'),
-        '--cmdline', command_line(f'root=PARTUUID={root_uuid}', 'rootfstype=erofs', 'ro', 'rootwait'),
-        '--output', uki)
+        '--cmdline', command_line(f'dm-mod.create="{table}"',
+                                  f'dm-mod.waitfor=PARTUUID={data_uuid},PARTUUID={hash_uuid}',
+                                  'root=/dev/dm-0', 'rootfstype=erofs', 'ro'),
+        '--signtool', 'systemd-sbsign', '--secureboot-private-key', os.path.join(build.keys, 'db.key'),
+        '--secureboot-certificate', os.path.join(build.keys, 'db.crt'),
+        # With a signature of its own, the kernel could be taken out of the image and
+        # started with any command line.
+        '--no-sign-kernel', '--output', uki)
 
     # systemd-repart makes no boot partition below 100 MB, so it gets a finished one.
     # One sector per cluster keeps it FAT32, which UEFI requires, at this size.
@@ -124,22 +189,19 @@ def main():
             os.utime(os.path.join(directory, entry), (date, date))
     esp = path('esp.img')
     run('mkfs.vfat', '-C', '-F', '32', '-S', '512', '-s', '1', '--invariant', '-i',
-        make_uuid(version, profile, 'esp')[:8], '-n', 'ESP', esp, str(ESP_SIZE // 1024))
+        build.uuid('esp')[:8], '-n', 'ESP', esp, str(ESP_SIZE // 1024))
     run('mcopy', '-i', esp, '-s', '-m', *(path('esp', entry) for entry in sorted(os.listdir(path('esp')))), '::')
 
-    os.makedirs(path('repart.d'))
-    partitions = {
-        '10-esp': {'Type': 'esp', 'Label': 'esp', 'CopyBlocks': esp,
-                   'SizeMinBytes': ESP_SIZE, 'SizeMaxBytes': ESP_SIZE},
-        '20-root': {'Type': 'root-x86-64', 'Label': f'gneis_{version}', 'UUID': root_uuid, 'CopyBlocks': root,
-                    'ReadOnly': 'yes', 'SizeMinBytes': ROOT_SIZE, 'SizeMaxBytes': ROOT_SIZE},
-    }
-    for file, settings in partitions.items():
-        with open(path('repart.d', file + '.conf'), 'w', encoding='utf-8') as f:
-            f.write('[Partition]\n' + ''.join(f'{key}={value}\n' for key, value in settings.items()))
-    disk = path('disk.raw')
-    run('systemd-repart', '--empty=create', '--size=auto', '--offline=yes', '--dry-run=no', '--no-pager',
-        '--seed=' + make_uuid(version, profile, 'disk'), '--definitions=' + path('repart.d'), disk)
+    def partition(kind, file, size, **settings):
+        return {'Type': kind, 'CopyBlocks': file, 'SizeMinBytes': size, 'SizeMaxBytes': size, **settings}
+
+    # The second pair of partitions and /var are created at the first start.
+    label = f'gneis_{version}'
+    disk, _ = build.repart('disk.raw', [
+        partition('esp', esp, ESP_SIZE, Label='esp'),
+        partition('root-x86-64', root, ROOT_SIZE, Label=label, UUID=data_uuid, ReadOnly='yes'),
+        partition('root-x86-64-verity', tree, VERITY_SIZE, Label=label, UUID=hash_uuid, ReadOnly='yes'),
+    ])
     target = os.path.join(output, f'gneis-{profile}-{version}.raw')
     shutil.copyfile(disk, target)
 
