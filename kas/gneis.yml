@@ -7,6 +7,7 @@ distro: gneis
 machine: gneis-x86-64
 target:
   - gneis-image-vm
+  - gneis-tools-native
 
 repos:
   gneis:
@@ -40,6 +41,8 @@ repos:
 local_conf_header:
   gneis: |
     CONF_VERSION = "2"
+    # The hashes belong to the shared objects and outlive the build directory.
+    BB_HASHSERVE_DB_DIR = "${SSTATE_DIR}"
     # Keeps a full build below about 40 GB.
     INHERIT += "rm_work"
     BB_DISKMON_DIRS = "\
