@@ -35,11 +35,16 @@ IMAGE_FEATURES = "read-only-rootfs"
 read_only_rootfs_hook() {
 	:
 }
+# Comes in with other packages and is only of use while the image is made.
+ROOTFS_RO_UNNEEDED:append = " libattr1 shadow-base shadow-securetty util-linux-flock util-linux-sulogin"
 
 IMAGE_PREPROCESS_COMMAND += "gneis_finish_rootfs"
 gneis_finish_rootfs() {
 	echo "VARIANT_ID=${GNEIS_PROFILE}" >> ${IMAGE_ROOTFS}${nonarch_libdir}/os-release
 	rm -f ${IMAGE_ROOTFS}${sysconfdir}/timestamp ${IMAGE_ROOTFS}${sysconfdir}/version
+	# Comes with a package, and nothing in the image reads it.
+	rm -r ${IMAGE_ROOTFS}${sysconfdir}/busybox.links ${IMAGE_ROOTFS}${sysconfdir}/default \
+		${IMAGE_ROOTFS}${bindir}/scmp_sys_resolver
 	# /var is a separate file system. systemd-tmpfiles creates what it needs.
 	find ${IMAGE_ROOTFS}${localstatedir} -mindepth 1 -delete
 
