@@ -1,0 +1,49 @@
+#!/usr/bin/env bash
+# Runs bitbake in the pinned kas container. Private keys are never mounted
+# here: the container executes the build scripts of every upstream project.
+#
+#   scripts/build                 build the default targets
+#   scripts/build TARGET...       build other targets
+#   scripts/build --parse         only parse all recipes
+#   scripts/build --shell [CMD]   open a shell, or run CMD in one
+#
+# GNEIS_WORK            work directory (default: build/ in this repository)
+# GNEIS_KAS_IMAGE       another build container
+# GNEIS_CONTAINER_ARGS  extra arguments for docker or podman run
+set -euo pipefail
+
+root=$(cd "$(dirname "$0")/.." && pwd)
+cd "$root"
+work=${GNEIS_WORK:-$root/build}
+config=kas/gneis.yml
+mkdir -p "$work"/{downloads,sstate}
+
+export KAS_WORK_DIR=$work DL_DIR=$work/downloads SSTATE_DIR=$work/sstate
+export KAS_CONTAINER_IMAGE=${GNEIS_KAS_IMAGE:-ghcr.io/siemens/kas/kas:5.5@sha256:4b210b0be3c887875973c4f4c35470b4ecf3edd2346c9de1bdd33feae5b86e94}
+
+kas=("$(scripts/fetch-tool kas-container)" --repo-ro)
+[[ -n ${GNEIS_CONTAINER_ARGS:-} ]] && kas+=(--runtime-args "$GNEIS_CONTAINER_ARGS")
+
+case ${1:-} in
+    --parse)
+        "${kas[@]}" shell "$config" -c 'bitbake --parse-only'
+        ;;
+    --shell)
+        shift
+        if (( $# )); then
+            "${kas[@]}" shell "$config" -c "$*"
+        else
+            "${kas[@]}" shell "$config"
+        fi
+        ;;
+    "")
+        "${kas[@]}" build "$config"
+        ;;
+    -*)
+        sed -n '2,/^set /{/^#/s/^# \{0,1\}//p}' "$0" >&2
+        exit 2
+        ;;
+    *)
+        "${kas[@]}" build --target "$1" "${@:2}" "$config"
+        ;;
+esac

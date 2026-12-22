@@ -1,0 +1,49 @@
+# Every revision is pinned. "make release" moves the pins to a newer point
+# release of the same LTS branch.
+header:
+  version: 23
+
+distro: gneis
+machine: gneis-x86-64
+target:
+  - gneis-image-vm
+
+repos:
+  gneis:
+    layers:
+      meta-gneis:
+
+  bitbake:
+    url: https://github.com/openembedded/bitbake.git
+    tag: yocto-6.0.5
+    commit: 6e260eb6ab1631607ea414d9ff8ede1155faa5d9
+    layers:
+      bitbake: disabled
+
+  openembedded-core:
+    url: https://github.com/openembedded/openembedded-core.git
+    tag: yocto-6.0.5
+    commit: 16a03ed6c2db2fa1d7edac4f288a74958a00eb9f
+    layers:
+      meta:
+
+  meta-openembedded:
+    url: https://github.com/openembedded/meta-openembedded.git
+    branch: wrynose
+    commit: e720cf76b3437f106682805e21e9dfcd0558d6ea
+    layers:
+      meta-oe:
+      meta-python:
+      meta-networking:
+      meta-webserver:
+
+local_conf_header:
+  gneis: |
+    CONF_VERSION = "2"
+    # Keeps a full build below about 40 GB.
+    INHERIT += "rm_work"
+    BB_DISKMON_DIRS = "\
+        STOPTASKS,${TMPDIR},2G,100K \
+        STOPTASKS,${DL_DIR},2G,100K \
+        HALT,${TMPDIR},500M,1K \
+        HALT,${DL_DIR},500M,1K"

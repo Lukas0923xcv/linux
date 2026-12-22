@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+# Static checks for everything in the repository that is a script.
+set -euo pipefail
+
+root=$(cd "$(dirname "$0")/.." && pwd)
+cd "$root"
+shellcheck=$(scripts/fetch-tool shellcheck)
+fail=0
+
+host=() target=() python=()
+while IFS= read -r -d '' f; do
+    [[ -f $f ]] || continue
+    case $f in *.py) python+=("$f"); continue ;; esac
+    IFS= read -r first <"$f" || true
+    case $first in
+        '#!'*python3*) python+=("$f") ;;
+        '#!/bin/sh'*) target+=("$f") ;;
+        '#!'*bash*) host+=("$f") ;;
+    esac
+done < <(git ls-files -z --cached --others --exclude-standard --deduplicate)
+
+echo "lint: ${#host[@]} bash, ${#target[@]} image shell and ${#python[@]} Python scripts"
+if (( ${#host[@]} )); then
+    "$shellcheck" --shell=bash "${host[@]}" || fail=1
+fi
+# Scripts in the image run in BusyBox ash.
+if (( ${#target[@]} )); then
+    "$shellcheck" --shell=busybox "${target[@]}" || fail=1
+fi
+for f in "${python[@]}"; do
+    python3 -I - "$f" <<'PY' || fail=1
+import ast, sys
+ast.parse(open(sys.argv[1], encoding="utf-8").read(), sys.argv[1])
+PY
+done
+
+exit "$fail"
