@@ -1,0 +1,18 @@
+Include stdlib.h in auth-passwd.c
+
+The fix for CVE-2026-123158 calls free() there. Without OpenSSL no other
+header declares it, and GCC refuses the call since version 14. The master
+branch of OpenSSH includes the header too.
+
+Upstream-Status: Backport [https://github.com/openssh/openssh-portable/blob/master/auth-passwd.c]
+
+--- a/auth-passwd.c
++++ b/auth-passwd.c
+@@ -41,6 +41,7 @@
+ #include <sys/types.h>
+ 
+ #include <pwd.h>
++#include <stdlib.h>
+ #include <stdio.h>
+ #include <string.h>
+ #include <stdarg.h>

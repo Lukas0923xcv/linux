@@ -1,5 +1,7 @@
 FILESEXTRAPATHS:prepend := "${THISDIR}/files:"
 
+SRC_URI += "file://auth-passwd-stdlib.patch"
+
 # OpenSSH brings ed25519, X25519, ML-KEM, sntrup and ChaCha20 itself. Without
 # OpenSSL it contains no RSA or ECDSA code and does not load libcrypto.
 DEPENDS:remove = "zlib openssl"
