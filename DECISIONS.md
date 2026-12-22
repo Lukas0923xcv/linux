@@ -243,6 +243,72 @@ systemd's emergency and rescue shells are not in the image. The emergency target
 prints the failed units on every console, waits 60 seconds and restarts.
 Ctrl+Alt+Del does nothing.
 
+## Hardening
+
+### Profiles are compiled in the build
+
+AppArmor profiles are text that `apparmor_parser` turns into the form the kernel
+takes. That happens in the build, so the image contains neither the compiler nor
+the text. Yocto's security layer has a recipe for AppArmor, but it always brings
+the Python and Perl tools. `apparmor_4.0.3.bb` builds the library for systemd and
+the compiler for the build machine, nothing else.
+
+systemd loads the compiled profiles as its first step, before any other program
+runs. It looks for them under a checksum of what the kernel's AppArmor can do. The
+list of these features is in `files/apparmor-features`. When a new kernel can do
+more, the checksum changes, no profile is found, and no confined service starts.
+`make apparmor-features` boots the new kernel in QEMU and updates the list. The
+tests notice when somebody forgets it.
+
+### What has no profile
+
+The admin is root and has to be able to do everything, so the login programs, the
+listening part of `sshd` and the shell are not confined. `sshd-auth`, the part of
+sshd that talks to a client before the login, has a profile.
+
+### Every service has a limit of 4.5
+
+`systemd-analyze security` rates a sandbox from 0 (closed) to 10 (open) and calls
+everything up to 5 good enough. The build stops when a service is above 4.5. Three
+services are exempt because they start the shell of the admin: both login prompts
+and `sshd@`. The units of systemd itself get a stricter sandbox through files in
+their `.d` directories.
+
+### No program starts from a writable place
+
+`/var`, `/tmp` and `/dev` are mounted `noexec` by configuration. systemd mounts
+`/run` and `/dev/shm` itself and only knows this option for them when it was told
+at build time, which is what the second patch does. A module can lift this for its
+own directory and has to say so.
+
+### Hyper-threading
+
+`mitigations=auto,nosmt` turns it off on processors where one thread can read the
+data of the other, and leaves it on everywhere else. A VM should get its processors
+as cores in Proxmox. As threads, it would lose half of them.
+
+### The kernel cannot start programs
+
+The kernel normally starts `/sbin/modprobe` when a program asks for an unknown
+protocol, and a crash handler from a path that root can change. Both are common
+ways to turn a kernel bug into a root shell. Gneis builds the kernel with an empty
+helper path. A module that needs a driver names it in `modules-load.d`.
+
+### Units that are not there
+
+The image leaves out every unit of systemd that nothing in Gneis uses. The list is
+`files/unused-files`. The build stops when an entry in it no longer matches
+anything, so a new systemd version cannot bring them back unnoticed.
+
+### Sending the journal to a log server
+
+`LOG_URL` takes the address of a server that runs `systemd-journal-remote`, over
+HTTPS only. The unit `gneis-log` starts the program that systemd has for this. The
+unit from systemd gives up after a few failures, `gneis-log` tries again for as
+long as it takes. The server certificate is checked against the public authorities
+and against those that the owner puts into `/etc/gneis/certificates`. The firewall
+lets this one program reach this one port.
+
 ## Settings
 
 ### One file, checked line by line
