@@ -5,6 +5,9 @@ SRC_URI += "file://gneis.cfg"
 # No applet in gneis.cfg needs setuid, so there is a single binary.
 BUSYBOX_SPLIT_SUID = "0"
 
+# journald logs, so BusyBox has no syslogd and no unit for it.
+SYSTEMD_PACKAGES = ""
+
 # The recipe starts from a full default config and lets fragments change it.
 # Here gneis.cfg is the complete list: whatever it does not name is off.
 do_configure() {
