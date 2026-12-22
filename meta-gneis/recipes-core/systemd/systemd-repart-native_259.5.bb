@@ -8,10 +8,12 @@ inherit pkgconfig meson native
 DEPENDS = "cryptsetup-native gperf-native libcap-native openssl-native python3-jinja2-native util-linux-native"
 
 EXTRA_OEMESON += "-Dmode=release -Dauto_features=disabled -Dtests=false -Dpam=disabled \
-                  -Dsysvinit-path= -Dsysvrcnd-path= -Dlink-repart-shared=false \
+                  -Dsysvinit-path= -Dsysvrcnd-path= \
                   -Dblkid=enabled -Dfdisk=enabled -Dlibcryptsetup=enabled -Dopenssl=enabled -Drepart=enabled"
 MESON_TARGET = "systemd-repart:executable"
 
 do_install() {
-	install -D -m 0755 ${B}/systemd-repart ${D}${bindir}/systemd-repart
+	install -d ${D}${bindir} ${D}${libdir}
+	install -m 0755 ${B}/systemd-repart ${D}${bindir}
+	install -m 0644 ${B}/src/shared/libsystemd-shared-*.so ${D}${libdir}
 }
