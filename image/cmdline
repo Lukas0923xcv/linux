@@ -6,6 +6,14 @@ console=ttyS0
 console=tty0
 quiet
 
+# Recommendations of the Kernel Self Protection Project that have no build option.
+# "nosmt" turns off hyper-threading, but only on processors where it leaks data.
+mitigations=auto,nosmt
+pti=on
+page_alloc.shuffle=1
+hash_pointers=always
+iommu=force
+
 # The host could pass units, files, users and keys as systemd credentials.
 # "gneis" reads its settings from the same place itself and checks them.
 systemd.import_credentials=no
