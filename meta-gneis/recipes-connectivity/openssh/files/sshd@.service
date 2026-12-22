@@ -1,0 +1,13 @@
+# The admin's shell runs inside this unit, so a sandbox here would limit the
+# admin as well. sshd separates and confines its own unprivileged part.
+[Unit]
+Description=SSH connection from %i
+Requires=sshdgenkeys.service
+After=sshdgenkeys.service
+CollectMode=inactive-or-failed
+
+[Service]
+ExecStart=-@SBINDIR@/sshd -i -f /run/gneis/sshd_config
+StandardInput=socket
+KillMode=process
+OOMScoreAdjust=-500

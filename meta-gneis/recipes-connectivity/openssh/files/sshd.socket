@@ -1,0 +1,20 @@
+[Unit]
+Description=SSH, off until "gneis ssh enable"
+Wants=sshdgenkeys.service
+After=gneis-settings.service gneis-firewall.service
+Requires=gneis-firewall.service
+ConditionFileNotEmpty=/run/gneis/sshd_config
+
+[Socket]
+ListenStream=22
+Accept=yes
+MaxConnections=16
+MaxConnectionsPerSource=4
+# systemd would otherwise close the socket for good after a burst of
+# connections. This limits the rate and keeps listening.
+PollLimitIntervalSec=10s
+PollLimitBurst=20
+TriggerLimitIntervalSec=0
+
+[Install]
+WantedBy=sockets.target
