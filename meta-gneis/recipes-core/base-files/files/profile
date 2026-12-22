@@ -1,0 +1,6 @@
+# Login shells on the console and over SSH.
+export PATH=/usr/bin:/usr/sbin
+export LANG=C.UTF-8 EDITOR=vi PAGER=less
+export TMOUT=900
+umask 077
+PS1='\u@\h:\w\$ '

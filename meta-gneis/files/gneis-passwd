@@ -1,0 +1,7 @@
+root:x:0:0:root:/root:/bin/sh
+sshd:x:74:74::/run/sshd:/usr/sbin/nologin
+systemd-network:x:192:192::/:/usr/sbin/nologin
+systemd-resolve:x:193:193::/:/usr/sbin/nologin
+systemd-timesync:x:194:194::/:/usr/sbin/nologin
+systemd-journal-upload:x:195:195::/:/usr/sbin/nologin
+nobody:x:65534:65534::/:/usr/sbin/nologin
