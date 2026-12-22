@@ -3,7 +3,7 @@ import os
 import re
 import time
 
-from base import STATIC, wait_for_port
+from base import HEADLESS, STATIC, wait_for_port
 from bench import scenario
 from vm import SLOW, TestError, sh
 
@@ -109,7 +109,7 @@ def changed_root(t):
         vm.console.expect(r'login: $', 90 * SLOW)
 
 
-@scenario(settings=LOGIN + 'SSH=on\nSSH_KEY={key}\nSSH_FROM={subnet}\n',
+@scenario(settings=HEADLESS + 'ROOT_PASSWORD={password}\n',
           smbios=['io.systemd.stub.kernel-cmdline-extra=init=/bin/sh gneis.test'])
 def encrypted_disk(t):
     """The TPM unlocks /var, its content survives a restart, and the recovery key works."""

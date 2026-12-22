@@ -1,0 +1,45 @@
+#!/usr/bin/env python3
+"""A log server for the tests, in the place of systemd-journal-remote.
+
+usage: log-server ADDRESS PORT CERTIFICATE KEY CLIENT_CA OUTPUT
+
+It accepts only clients with a certificate from CLIENT_CA and appends what they
+send to OUTPUT.
+"""
+import http.server
+import ssl
+import sys
+
+address, port, certificate, key, client_ca, output = sys.argv[1:]
+
+
+class Upload(http.server.BaseHTTPRequestHandler):
+    protocol_version = 'HTTP/1.1'
+
+    def do_POST(self):  # pylint: disable=invalid-name
+        with open(output, 'ab') as f:
+            while size := int(self.rfile.readline().split(b';')[0], 16):
+                f.write(self.rfile.read(size))
+                self.rfile.readline()
+            self.rfile.readline()
+        self.send_response(202 if self.path == '/upload' else 404)
+        self.send_header('Content-Length', '0')
+        self.end_headers()
+
+
+class Server(http.server.ThreadingHTTPServer):
+    def get_request(self):
+        try:
+            return super().get_request()
+        except ssl.SSLError as error:
+            print(f'refused: {error}', file=sys.stderr, flush=True)
+            raise
+
+
+context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+context.load_cert_chain(certificate, key)
+context.load_verify_locations(client_ca)
+context.verify_mode = ssl.CERT_REQUIRED
+server = Server((address, int(port)), Upload)
+server.socket = context.wrap_socket(server.socket, server_side=True)
+server.serve_forever()

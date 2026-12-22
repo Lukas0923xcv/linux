@@ -120,9 +120,10 @@ class VM:
 
     def helper(self, *command):
         """Starts a service on the host side that ends together with the VM."""
-        log = open(os.path.join(self.dir, os.path.basename(command[0]) + '.log'), 'ab')
-        self.helpers.append(subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=log, stderr=log))
-        log.close()
+        with open(os.path.join(self.dir, os.path.basename(command[0]) + '.log'), 'ab') as log:
+            process = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=log, stderr=log)
+        self.helpers.append(process)
+        return process
 
     def wait_for_file(self, name):
         for _ in range(100):

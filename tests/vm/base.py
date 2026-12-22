@@ -34,6 +34,30 @@ def serve(vm, *options):
               '--no-resolv', '--no-hosts', '--user=root', '--pid-file=', f'--address=/gneis.test/{vm.host}', *options)
 
 
+def over_ssh(t):
+    """Returns a function like vm.run that runs its command over SSH."""
+    def run(command, timeout=30, check=True):
+        code, text = t.vm.ssh(t.run.key(), command, timeout=timeout, options=['LogLevel=ERROR'])
+        if check and code:
+            raise TestError(f'"{command}" ended with {code}\n{text}')
+        return text
+    return run
+
+
+def check_confinement(run):
+    """AppArmor refused nothing that a service needs, and every service has its profile."""
+    log = run("journalctl -b -k -o cat --no-pager | grep 'apparmor=\"DENIED\"' | grep -v 'change_profile.*name=\"systemd\"' || :")
+    assert not log.strip(), log
+    unconfined = run("""for i in /proc/[0-9]*; do
+        read -r label <$i/attr/apparmor/current && [ -e $i/exe ] || continue
+        echo "$label $(tr '\\0' ' ' <$i/cmdline)"
+    done 2>/dev/null | grep '^unconfined'""")
+    # The rest is PID 1, sshd until it starts the shell, and what an admin does.
+    allowed = r'unconfined (/sbin/init|/usr/lib/systemd/systemd |/usr/sbin/(getty|sshd)|sshd|login|-?sh|tr|grep)\b'
+    others = [line for line in unconfined.splitlines() if not re.match(allowed, line)]
+    assert not others, '\n'.join(others)
+
+
 def refused_login(vm, password):
     vm.console.send('\n')
     vm.console.expect(r'login: $', 20 * SLOW)
@@ -81,6 +105,7 @@ GATEWAY={host}
 DNS={host}
 NTP=time.gneis.test
 '''
+HEADLESS = STATIC + 'SSH=on\nSSH_KEY={key}\nSSH_FROM={subnet}\n'
 
 
 @scenario(start=False, settings=STATIC + 'ROOT_PASSWORD={password}\n')
@@ -129,6 +154,10 @@ def console(t):
         assert '[confidentiality]' in vm.run('cat /sys/kernel/security/lockdown')
         assert vm.run('cat /sys/module/module/parameters/sig_enforce').strip() == 'Y'
         assert 'Gneis module' in vm.run('cat /proc/keys')
+    with t.check('AppArmor confines every service and refused nothing'):
+        check_confinement(vm.run)
+        profiles = vm.run('cat /sys/kernel/security/apparmor/profiles')
+        assert 'systemd-networkd (enforce)' in profiles and '(complain)' not in profiles, profiles
     with t.check('no setuid or setgid file'):
         found = vm.run(r'find / \( -path /proc -o -path /sys \) -prune -o -type f \( -perm -4000 -o -perm -2000 \) -print')
         assert not found, found
@@ -190,7 +219,7 @@ def console(t):
         vm.wait_stopped(60)
 
 
-@scenario(settings=STATIC + 'SSH=on\nSSH_KEY={key}\nSSH_FROM={subnet}\n')
+@scenario(settings=HEADLESS)
 def headless(t):
     """With SSH=on and a key: SSH works from the first boot, without a console."""
     vm = t.vm
