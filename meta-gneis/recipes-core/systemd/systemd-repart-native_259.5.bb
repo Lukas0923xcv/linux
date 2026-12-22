@@ -1,0 +1,17 @@
+SUMMARY = "Partition tool of systemd for the build machine"
+
+FILESEXTRAPATHS:prepend = "${COREBASE}/meta/recipes-core/systemd/systemd:"
+require recipes-core/systemd/systemd.inc
+
+inherit pkgconfig meson native
+
+DEPENDS = "cryptsetup-native gperf-native libcap-native openssl-native python3-jinja2-native util-linux-native"
+
+EXTRA_OEMESON += "-Dmode=release -Dauto_features=disabled -Dtests=false -Dpam=disabled \
+                  -Dsysvinit-path= -Dsysvrcnd-path= -Dlink-repart-shared=false \
+                  -Dblkid=enabled -Dfdisk=enabled -Dlibcryptsetup=enabled -Dopenssl=enabled -Drepart=enabled"
+MESON_TARGET = "systemd-repart:executable"
+
+do_install() {
+	install -D -m 0755 ${B}/systemd-repart ${D}${bindir}/systemd-repart
+}
