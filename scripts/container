@@ -2,16 +2,19 @@
 # Runs a command in a container that has this repository at /repo, read-only,
 # the work directory at /work, and no network connection.
 #
-#   scripts/container tools COMMAND...   build image: assembling and signing
-#   scripts/container test COMMAND...    test bench: QEMU, KVM, TAP devices
+#   scripts/container tools COMMAND...   assemble and sign, with the keys at /keys
+#   scripts/container keys COMMAND...    make keys, the only one that can write them
+#   scripts/container test COMMAND...    test bench: QEMU, KVM, TAP devices, no keys
 #
 # GNEIS_WORK        work directory (default: build/ in this repository)
+# GNEIS_KEYS        directory of the keys (default: ~/.local/share/gneis/keys)
 # GNEIS_KAS_IMAGE   another build image
 # KAS_CONTAINER_ENGINE   docker or podman (default: docker if there is one)
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd)
 work=${GNEIS_WORK:-$root/build}
+keys=${GNEIS_KEYS:-$HOME/.local/share/gneis/keys}
 kind=${1:-}
 [[ $# -gt 1 ]] || { sed -n '2,/^set /{/^#/s/^# \{0,1\}//p}' "$0" >&2; exit 2; }
 shift
@@ -29,19 +32,43 @@ mkdir -p "$work"/{images,tests}
 options=(--rm --network none --security-opt label=disable
          --volume "$root:/repo:ro" --volume "$work:/work" --workdir /repo)
 
+as_caller() {
+    options+=(--user "$(id -u):$(id -g)" --entrypoint '')
+    [[ $engine != podman ]] || options+=(--userns keep-id)
+}
+
+test_image() {
+    # The name changes with the file, so a change to it builds a new image.
+    image=gneis-test:$(sha256sum "$root/tests/Containerfile" | cut -c1-12)
+    "$engine" image inspect "$image" >/dev/null 2>&1 ||
+        "$engine" build --tag "$image" --file "$root/tests/Containerfile" "$root/tests"
+}
+
+check_keys() {
+    if [[ $(stat -c %a "$keys") != 700 ]]; then
+        echo "container: $keys must not be open to other users: chmod 700 '$keys'" >&2
+        exit 1
+    fi
+}
+
 case $kind in
     tools)
         # shellcheck source=scripts/kas-image disable=SC1091
         . "$root/scripts/kas-image"
-        options+=(--user "$(id -u):$(id -g)" --entrypoint '')
-        [[ $engine == podman ]] && options+=(--userns keep-id)
-        exec "$engine" run "${options[@]}" "$KAS_CONTAINER_IMAGE" "$@"
+        as_caller
+        [[ -d $keys ]] || { echo "container: there are no keys yet, run: make keys" >&2; exit 1; }
+        check_keys
+        exec "$engine" run "${options[@]}" --volume "$keys:/keys:ro" "$KAS_CONTAINER_IMAGE" "$@"
+        ;;
+    keys)
+        test_image
+        as_caller
+        [[ -d $keys ]] || install -d -m 700 "$keys"
+        check_keys
+        exec "$engine" run "${options[@]}" --volume "$keys:/keys" "$image" "$@"
         ;;
     test)
-        # The name changes with the file, so a change to it builds a new image.
-        image=gneis-test:$(sha256sum "$root/tests/Containerfile" | cut -c1-12)
-        "$engine" image inspect "$image" >/dev/null 2>&1 ||
-            "$engine" build --tag "$image" --file "$root/tests/Containerfile" "$root/tests"
+        test_image
         options+=(--cap-add NET_ADMIN --device /dev/net/tun)
         if [[ -e /dev/kvm ]]; then
             options+=(--device /dev/kvm)
@@ -57,7 +84,7 @@ case $kind in
             'status=0; "$@" || status=$?; chown -R "$OWNER" /work/images /work/tests; exit $status' container "$@"
         ;;
     *)
-        echo "container: \"$kind\" is neither \"tools\" nor \"test\"" >&2
+        echo "container: \"$kind\" is not \"tools\", \"keys\" or \"test\"" >&2
         exit 2
         ;;
 esac

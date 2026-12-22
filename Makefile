@@ -1,7 +1,11 @@
 # Run "make hooks" once after cloning.
-.PHONY: build parse lint secret-scan test test-host hooks
+.PHONY: keys build parse lint secret-scan test test-host hooks
 
 VERSION := $(shell sed -n 's/^DISTRO_VERSION = "\(.*\)"/\1/p' meta-gneis/conf/distro/gneis.conf)
+
+# Existing keys are never replaced.
+keys:
+	scripts/keys
 
 build:
 	scripts/build

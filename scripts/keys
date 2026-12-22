@@ -1,0 +1,74 @@
+#!/usr/bin/env bash
+# Generates the signing keys, once, outside of the repository. Keys that exist
+# already are never touched. Keep a copy of the directory in a safe place: without
+# it, no update can be made for the systems that are already installed.
+#
+#   scripts/keys
+#
+# GNEIS_KEYS   directory of the keys (default: ~/.local/share/gneis/keys)
+#
+# PK, KEK   Secure Boot: they sign the lists of accepted keys and nothing else
+# db        Secure Boot: signs the boot loader and the kernel images
+# module    signs kernel modules and the images of optional software
+# update    signs the list of checksums of a release (OpenPGP)
+set -euo pipefail
+
+root=$(cd "$(dirname "$0")/.." && pwd)
+
+generate() { # runs in a container without a network, as the owner of the keys
+    umask 077
+    cd /keys
+    [[ -f guid ]] || cat /proc/sys/kernel/random/uuid >guid
+    GNUPGHOME=$(mktemp -d) # thrown away with the container
+    export GNUPGHOME
+    local guid name owner subject=/CN=Gneis
+    guid=$(<guid)
+
+    new_key() { # NAME, extra options for the certificate
+        [[ ! -e $1.key ]] || return 0
+        openssl req -x509 -newkey rsa:4096 -sha256 -noenc -days 10950 -subj "$subject $1" \
+            -keyout "$1.key.new" -out "$1.crt" "${@:2}" 2>/dev/null
+        mv "$1.key.new" "$1.key"
+    }
+    for name in PK KEK db; do new_key "$name"; done
+    new_key module -addext basicConstraints=critical,CA:FALSE -addext keyUsage=critical,digitalSignature
+
+    # Every list is signed by the key one level above it, PK by itself.
+    for name in PK KEK db; do
+        [[ ! -e $name.auth ]] || continue
+        owner=PK
+        [[ $name != db ]] || owner=KEK
+        cert-to-efi-sig-list -g "$guid" "$name.crt" "$name.esl"
+        sign-efi-sig-list -g "$guid" -k "$owner.key" -c "$owner.crt" "$name" "$name.esl" "$name.auth.new" >/dev/null
+        mv "$name.auth.new" "$name.auth"
+    done
+
+    if [[ ! -e update.key ]]; then
+        gpg --batch --quiet --pinentry-mode loopback --passphrase '' \
+            --quick-generate-key 'Gneis updates' ed25519 sign never 2>/dev/null
+        gpg --batch --quiet --export >update.pgp
+        gpg --batch --quiet --armor --export-secret-keys >update.key.new
+        mv update.key.new update.key
+    fi
+
+    chmod 600 ./*
+    for name in PK KEK db module; do
+        openssl x509 -in "$name.crt" -noout -fingerprint -sha256 | sed "s/^.*=/$(printf %-8s "$name")/"
+    done
+    gpg --batch --quiet --show-keys --with-colons update.pgp 2>/dev/null |
+        awk -F: '$1 == "fpr" { print "update  " $10; exit }'
+}
+
+case ${1:-} in
+    --generate)
+        generate
+        ;;
+    "")
+        "$root/scripts/container" keys scripts/keys --generate
+        echo "keys: ${GNEIS_KEYS:-$HOME/.local/share/gneis/keys}"
+        ;;
+    *)
+        sed -n '2,/^set /{/^#/s/^# \{0,1\}//p}' "$0" >&2
+        exit 2
+        ;;
+esac
