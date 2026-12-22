@@ -85,6 +85,33 @@ cannot use.
 This is what Proxmox gives a VM by default (`x86-64-v2-AES`). Building for v3
 would make the default Proxmox CPU type fail to boot.
 
+### The keys
+
+`make keys` generates them once, in `~/.local/share/gneis/keys` with mode 700:
+
+| Key | Signs |
+|---|---|
+| PK, KEK | the lists of keys that the firmware accepts |
+| db | boot loader and boot images |
+| module | kernel modules and the images of optional software |
+| update | the checksums of a release (OpenPGP, ed25519) |
+
+They are RSA-4096 except the last one, because the kernel and the firmware both
+take it. They have no passphrase, since a release signs hundreds of files without
+questions. The directory belongs on an encrypted disk, with a copy in a second
+place.
+
+The Microsoft keys are not in the lists. A graphics or network card in a physical
+machine whose firmware is signed by Microsoft may therefore not start in the
+firmware menu. Gneis itself does not need it.
+
+### Layout of kernel structures
+
+The kernel is built with randomised structure layouts. A random seed would make
+every build different, so the seed is derived from the kernel version and the
+certificate of the module key. Two owners of keys get different layouts, the same
+owner always gets the same one.
+
 ## Boot
 
 ### Stable kernel in place of linux-yocto
@@ -113,9 +140,80 @@ line, SMBIOS strings or partition types into units are not in the image. The boo
 image switches off the import of systemd credentials as well. Only `gneis` reads
 the one string that Proxmox may pass in.
 
-### No unencrypted `/var`, not even for a while
+### The root hash is part of the signed boot image
 
-Until stage 2 adds encryption, `/var` is a tmpfs. Nothing on it survives a restart.
+The firmware checks the signature of the boot loader and of the boot image. The
+boot image holds the kernel, its command line and in it the dm-verity table with
+the root hash. The kernel compares every block it reads from the root partition
+with this hash. A changed block stops the system (`panic_on_corruption`) before
+anything can use it.
+
+### The kernel inside the boot image has no signature of its own
+
+`ukify` can sign it separately. A signed kernel could be cut out of the image and
+started with any command line, so this is switched off. The boot stub of systemd
+does not need the signature.
+
+### The host cannot add kernel options
+
+The boot stub of systemd appends options that a hypervisor passes in an SMBIOS
+string, also with Secure Boot on. A patch removes this. The patch is one
+condition in one file and has to be checked with every new systemd version.
+
+## Disk encryption
+
+### Partition 6 is `/var`
+
+The disk image has a boot partition, one root partition and its hash partition.
+At the first start, `systemd-repart` adds the second pair for updates and gives
+the rest of the disk to `/var`. The partition gets its encryption at the moment it
+is created. The kernel only knows the number of a partition that was added while
+it runs, not its name, so the number is fixed.
+
+If the virtual disk grows, `/var` grows with it at the next start.
+
+### What the TPM checks before it gives out the key
+
+Register 7 has to be as it was at installation: Secure Boot is on and accepts the
+same keys. Register 12 has to be zero: nobody added options to the boot image.
+Register 15 has to be zero: nothing was unlocked since power on. systemd extends
+register 15 with the volume key when it opens the disk, so the TPM refuses the key
+to every program in the running system, root included.
+
+An update changes none of these three, so it needs no new binding. The price is
+that an older signed boot image can unlock the disk as well.
+
+systemd has services that write to register 15 before the disk is open. They are
+not in the image.
+
+### Secure Boot is required
+
+With Secure Boot off, neither the disk nor a new passphrase would be protected,
+because any program could take the place of Gneis. The system says so and
+restarts. A VM without Secure Boot keys installs those of Gneis at its first
+start. On physical hardware this only happens when it is chosen in the boot menu.
+
+### Without a TPM
+
+The first start asks for a new passphrase of at least 16 characters, every later
+start asks for it again. There is no limit on tries or time, and nothing typed is
+shown. The key derivation is Argon2id.
+
+### The recovery key
+
+It is made at the first start and shown at the first login of an admin. It stays
+on the encrypted disk until the admin has typed its last eight characters, because
+a key that nobody wrote down is worthless. Showing it at the boot screen would
+leave it in the console log of a hypervisor.
+
+Before the key is stored, the disk is opened with it. Someone who swaps the
+partition against one of their own therefore does not get a key that fits the real
+one.
+
+### A failed start shows its reason
+
+The emergency screen prints the last ten log lines of every failed part and what
+can be done. It takes no input and restarts after 60 seconds.
 
 ## Userland
 
