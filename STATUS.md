@@ -4,9 +4,9 @@ Last change: 22.12.2026
 
 | Stage | State |
 |---|---|
-| 1 `vm` image, network, SSH on request | in progress |
-| 2 Secure Boot, verity, encrypted `/var` | open |
-| 3 Hardening | open |
+| 1 `vm` image, network, SSH on request | finished |
+| 2 Secure Boot, verity, encrypted `/var` | in progress |
+| 3 Hardening | in progress |
 | 4 Module system, podman | open |
 | 5 Updates and rollback | open |
 | 6 Remaining modules | open |
@@ -17,20 +17,37 @@ Last change: 22.12.2026
 
 | Test | Result | Date |
 |---|---|---|
+| `make build`, all packages compiled from source | pass | 22.12.2026 |
+| `make test` with this image: 37 checks pass, 1 skipped | pass | 22.12.2026 |
 | `make lint` | pass | 22.12.2026 |
 | `make test-host`: the secret scan finds planted keys, the hook refuses a force push, 146 cases for the settings parser | pass | 22.12.2026 |
-| `make parse`: 2959 recipes parse, the image needs 167 of them | pass | 22.12.2026 |
-| `make test` with a stand-in image: 37 checks pass, 1 skipped (the test machine had no IPv6) | pass | 22.12.2026 |
+| `make parse`: no recipe of the layers fails | pass | 22.12.2026 |
 
-The stand-in image consists of the files in this repository, the kernel compiled
-with the configuration in this repository, and systemd, BusyBox and OpenSSH
-compiled by hand. It was used to develop the tests before the first Yocto build.
-It proves nothing about the Yocto image.
+The skipped check is the TCP port scan over IPv6, because the test machine has no
+IPv6. The same machine has no KVM either, so QEMU emulated the processor.
+
+## Measured sizes of the `vm` image
+
+| | Stage 1 | Target |
+|---|---|---|
+| Disk image | 89 MB raw, 21 MB as qcow2 | under 150 MB |
+| Root file system, compressed | 13.9 MB | |
+| Boot image (kernel) | 6.1 MB | |
+| RAM in use when idle | 53 MB | under 100 MB |
+
+The disk image will grow in stage 2, which adds the second root partition.
 
 ## Next step
 
-Run the first Yocto build of the `vm` image, then `make test` on it.
+Stages 2 and 3 are written and were tested with a stand-in image: the files of
+this repository with programs compiled by hand. They need a Yocto build and the
+full test suite, one after the other.
 
 ## Known problems
 
-- The Yocto image has not been built yet.
+- `/var` is a tmpfs until stage 2, so settings changed on the machine are lost
+  with a restart.
+- The image has not run on a Proxmox host, only in plain QEMU with the same
+  virtual hardware.
+- The licence of the project is open. The own recipes say `CLOSED` until the owner
+  chooses one.
