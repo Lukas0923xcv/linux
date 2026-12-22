@@ -1,0 +1,25 @@
+From: Gneis <gneis@localhost>
+Subject: [PATCH] stub: ignore kernel options from the host
+
+The stub appends the SMBIOS string io.systemd.stub.kernel-cmdline-extra to the
+signed command line. With init=/bin/sh in it, the host gets a root shell
+without a login. The TPM would refuse to unlock /var after that, but the prompt
+of the system would still be open to anyone who can set the string.
+
+Upstream-Status: Inappropriate [upstream wants this feature]
+---
+ src/boot/stub.c | 3 +++
+ 1 file changed, 3 insertions(+)
+
+--- a/src/boot/stub.c
++++ b/src/boot/stub.c
+@@ -794,6 +794,9 @@
+         assert(cmdline);
+         assert(parameters_measured);
+ 
++        /* The command line is part of the signed image and nobody else can add to it. */
++        return;
++
+         /* SMBIOS OEM Strings data is controlled by the host admin and not covered by the VM attestation, so
+          * MUST NOT be trusted when in a confidential VM */
+         if (is_confidential_vm())
