@@ -5,6 +5,9 @@ as a virtual machine on Proxmox VE and, later, on physical hardware. The base
 system has a firewall, SSH that is off until you turn it on, and no package
 manager.
 
+Secure Boot with your own keys, a verified root file system and an encrypted disk
+are part of every machine.
+
 This is work in progress. `STATUS.md` says what is finished and tested,
 `DECISIONS.md` why things are the way they are, `PACKAGES.md` what is in the image,
 and `PROMPT.md` what was asked for.
@@ -16,8 +19,18 @@ and everything else runs in containers with fixed versions. The first build take
 a few hours and needs about 20 GB in `build/`.
 
 ```bash
+make keys
+```
+
+```bash
 make build
 ```
+
+`make keys` creates the signing keys in `~/.local/share/gneis/keys`, outside of
+this repository, and never replaces existing ones. Keep a copy in a second place:
+a machine accepts updates only from the keys it was installed with. Whoever has
+these files can sign software for your machines, so the directory belongs on an
+encrypted disk. `GNEIS_KEYS` sets another place.
 
 The result is `build/images/gneis-vm-0.1.0.qcow2`, and the same as a raw image.
 `GNEIS_WORK` sets another place than `build/`.
@@ -57,7 +70,8 @@ your own VM number, storage and bridge:
 qm create 120 --name web1 --ostype l26 --machine q35 --bios ovmf \
   --cpu x86-64-v2-AES --cores 2 --memory 512 --scsihw virtio-scsi-single \
   --net0 virtio,bridge=vmbr0 --serial0 socket --rng0 source=/dev/urandom \
-  --efidisk0 local-lvm:1,efitype=4m,pre-enrolled-keys=0
+  --efidisk0 local-lvm:1,efitype=4m,pre-enrolled-keys=0 \
+  --tpmstate0 local-lvm:1,version=v2.0
 ```
 
 ```bash
@@ -72,9 +86,42 @@ qm set 120 --args "-smbios type=11,value=io.systemd.credential.binary:gneis.conf
 qm start 120 && qm terminal 120
 ```
 
+`pre-enrolled-keys=0` leaves the list of Secure Boot keys empty, because Gneis
+brings its own. Give the machine its processors as cores in one socket.
+
+The disk has 8 GB. To make it larger, now or later, resize it on the host and
+restart the machine, and `/var` grows with it:
+
+```bash
+qm disk resize 120 scsi0 32G
+```
+
 Every option was checked against the source code of Proxmox (`qemu-server` from
 17.12.2026). The commands have not run on a Proxmox host yet. The tests use plain
 QEMU with the same virtual hardware.
+
+### First start
+
+The machine starts twice. At the first start, the firmware takes the Secure Boot
+keys from the disk image and restarts. At the second, Gneis creates the encrypted
+`/var`, whose key is in the TPM.
+
+The first login, on the console or over SSH, shows the recovery key of the disk.
+Write it down and type its last eight characters to confirm. It is not shown again.
+You need it when the TPM state is lost, for example when the VM moves to another
+host without its `tpmstate0` volume, or when the Secure Boot keys change.
+
+Without `--tpmstate0`, the first start asks for a new passphrase on the console,
+and every later start asks for it again.
+
+### When the disk does not open
+
+The console says why and asks for the recovery key or the passphrase. After that,
+this command lets the new TPM open the disk again:
+
+```bash
+gneis disk enroll-tpm
+```
 
 ## Use it
 
@@ -84,11 +131,11 @@ gneis edit                      change the settings
 gneis password                  set the password for the local console
 gneis ssh enable --key 'ssh-ed25519 ...' --from 192.168.10.0/24
 gneis ssh disable
+gneis disk                      show how the encrypted disk is unlocked
 ```
 
-The root file system cannot be changed, not even by root. Until stage 2 adds the
-encrypted `/var`, everything on `/var` is lost when the machine restarts, and only
-the settings passed by the host come back.
+The root file system cannot be changed, not even by root. All data is in `/var`,
+all settings are in `/etc/gneis`, which is a part of it.
 
 ## Work on it
 
