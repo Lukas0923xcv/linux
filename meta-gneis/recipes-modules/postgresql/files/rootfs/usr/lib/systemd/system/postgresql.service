@@ -1,0 +1,50 @@
+[Unit]
+Description=Database server
+Documentation=https://www.postgresql.org/docs/17/
+Requires=postgresql-setup.service
+After=postgresql-setup.service network.target
+
+[Service]
+Type=exec
+ExecStart=/usr/bin/postgres --config-file=/usr/lib/gneis/modules/postgresql/postgresql.conf
+User=postgres
+# The owner's files belong to root. The server gets copies of them.
+LoadCredential=postgresql:/etc/gneis/postgresql
+KillMode=mixed
+KillSignal=SIGINT
+# After a crash it has to read back what it had not written yet.
+TimeoutStopSec=5min
+Restart=on-failure
+RestartSec=5
+RuntimeDirectory=postgresql
+
+AppArmorProfile=postgresql
+CapabilityBoundingSet=
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+NoNewPrivileges=yes
+PrivateDevices=yes
+PrivateTmp=disconnected
+ProcSubset=pid
+ProtectClock=yes
+ProtectControlGroups=yes
+ProtectHome=yes
+ProtectHostname=yes
+ProtectKernelLogs=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+ProtectProc=invisible
+ProtectSystem=strict
+ReadWritePaths=/var/lib/postgresql
+RestrictAddressFamilies=AF_INET AF_INET6 AF_NETLINK AF_UNIX
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+SystemCallErrorNumber=EPERM
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

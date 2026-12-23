@@ -1,0 +1,14 @@
+Database server (PostgreSQL)
+
+At first only this system can reach it. root is the administrator:
+
+  psql -U postgres
+
+Your settings go into files /etc/gneis/postgresql/NAME.conf, and who may connect from
+where into /etc/gneis/postgresql/access, in the format of pg_hba.conf. README.md has
+an example for another machine. After a change:
+
+  systemctl restart postgresql
+
+The data is in /var/lib/postgresql. A copy of these files is no backup while the server
+runs, use pg_dumpall.

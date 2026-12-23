@@ -1,0 +1,39 @@
+# The database server. It starts no other program, so archive_command and COPY from
+# or to a program do not work.
+profile postgresql flags=(attach_disconnected) {
+	include <gneis-base>
+	include <gneis-accounts>
+	/usr/bin/postgres mrix,
+	/usr/lib/gneis/modules/postgresql/* r,
+	/usr/lib/postgresql/ r,
+	/usr/share/postgresql/{,**} r,
+
+	network inet dgram,
+	network inet stream,
+	network inet6 dgram,
+	network inet6 stream,
+	network netlink raw,
+
+	/dev/shm/ r,
+	/dev/shm/PostgreSQL.* rw,
+	owner /proc/*/oom_score_adj rw,
+	/run/credentials/postgresql.service/{,*} r,
+	/run/postgresql/{,*} rwk,
+	/run/systemd/resolve/stub-resolv.conf r,
+	/sys/kernel/mm/hugepages/ r,
+	/var/lib/postgresql/{,**} rwk,
+}
+
+# Makes the first, empty database.
+profile postgresql-setup flags=(attach_disconnected) {
+	include <gneis-base>
+	include <gneis-accounts>
+	/usr/bin/{busybox,initdb,postgres} mrix,
+	/usr/libexec/gneis-postgresql-setup r,
+	/usr/share/postgresql/{,**} r,
+
+	/dev/shm/ r,
+	/dev/shm/PostgreSQL.* rw,
+	/sys/kernel/mm/hugepages/ r,
+	/var/lib/postgresql/{,**} rwk,
+}

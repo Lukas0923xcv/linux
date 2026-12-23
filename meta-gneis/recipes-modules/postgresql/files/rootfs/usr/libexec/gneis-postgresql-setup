@@ -1,0 +1,17 @@
+#!/bin/sh
+# Makes an empty database at the first start.
+set -eu
+
+version=17
+data=/var/lib/postgresql
+[ ! -f $data/$version/PG_VERSION ] || exit 0
+
+# A new major version cannot read the files of the one before. An empty database in its
+# place would look as if all data were gone.
+for old in "$data"/*/PG_VERSION; do
+	[ ! -f "$old" ] || { echo "$data has the data of version $(cat "$old"), and this is $version. README.md says how to move it." >&2; exit 1; }
+done
+
+initdb --pgdata=$data/new --username=postgres --auth-local=peer --auth-host=scram-sha-256 \
+	--encoding=UTF8 --locale=C.UTF-8 --locale-provider=builtin --builtin-locale=C.UTF-8 --data-checksums
+mv $data/new $data/$version
