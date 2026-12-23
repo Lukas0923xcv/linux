@@ -144,6 +144,16 @@ k3s() {
     done
 }
 
+# The firmware is an archive with a date, and a list of checksums is next to it.
+firmware() {
+    local file=meta-gneis/recipes-kernel/linux-firmware/linux-firmware_git.bb old new sum
+    old=$(sed -n 's/^PV = "\(.*\)"$/\1/p' "$file")
+    read -r new sum < <(curl -fsSL https://cdn.kernel.org/pub/linux/kernel/firmware/sha256sums.asc |
+        sed -n 's/^\([0-9a-f]\{64\}\)  linux-firmware-\([0-9]\{8\}\)\.tar\.xz$/\2 \1/p' | sort | tail -1)
+    sed -i "s/^PV = .*/PV = \"$new\"/; s/^SRC_URI\[sha256sum\] = .*/SRC_URI[sha256sum] = \"$sum\"/" "$file"
+    moved linux-firmware "$old" "$new"
+}
+
 # Prints the commit of the tag that a variable in a script names.
 tag_in() { # SCRIPT VARIABLE URL
     local tag
@@ -152,8 +162,11 @@ tag_in() { # SCRIPT VARIABLE URL
 }
 
 layers 2>&1
-recipe meta-gneis/recipes-kernel/linux/linux-gneis_6.18.bb LINUX_VERSION SRCREV_machine v \
+recipe meta-gneis/recipes-kernel/linux/linux-gneis.inc LINUX_VERSION SRCREV_machine v \
     https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git https://github.com/gregkh/linux.git
+firmware
+SERIES=20 recipe meta-gneis/recipes-kernel/intel-microcode/intel-microcode_git.bb PV SRCREV microcode- \
+    https://github.com/intel/Intel-Linux-Processor-Microcode-Data-Files.git
 recipe meta-gneis/recipes-core/systemd/systemd-version.inc PV SRCREV v https://github.com/systemd/systemd.git
 # curl only repairs its newest release. The build compares the checksum with the archive on curl.se.
 new=$(highest https://github.com/curl/curl.git 'curl-8_*' 'curl-\([0-9_]*\)')
