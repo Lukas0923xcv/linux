@@ -8,7 +8,7 @@ Last change: 23.12.2026
 | 2 Secure Boot, verity, encrypted `/var` | finished | `0613d56` |
 | 3 Hardening | finished | `9a77ddc` |
 | 4 Module system, podman | finished | `693f4ed` |
-| 5 Updates and rollback | in progress | |
+| 5 Updates and rollback | finished | |
 | 6 Remaining modules | in progress | |
 | 7 `metal` profile and installer | in progress | |
 | 8 Full test run and docs | open | |
@@ -18,45 +18,53 @@ these builds may push branches only. They belong on the commits in the table.
 
 ## Test results
 
+Stages 5 to 7 were built and tested together. The images of these tests had the updates,
+all modules and the parts for physical machines in them.
+
 | Test | Result | Date |
 |---|---|---|
-| `make build`: every package, program, service and kernel option of the image and of both modules passes `check-image` | pass | 23.12.2026 |
-| `make test` with this image: 128 checks pass, 1 skipped | pass | 23.12.2026 |
-| The same input assembled twice gives the same image, bit for bit | pass | 23.12.2026 |
+| `make build`: every package, program, service and kernel option of the images and modules passes `check-image` | pass | 23.12.2026 |
+| `make test`: all 25 scenarios, 304 checks pass, 1 skipped | pass | 23.12.2026 |
+| The same input assembled twice gives the same images and modules, bit for bit | pass | 23.12.2026 |
+| The `vm` image, its kernel, boot loader and kernel modules, built again in another directory: no difference | pass | 23.12.2026 |
+| Yocto's CVE check of all images and modules with the databases of 23.12.2026: the only open hole with a score of 9.0 or more is in `cve-exceptions` | pass | 23.12.2026 |
 | `make lint` | pass | 23.12.2026 |
-| `make test-host`: the secret scan finds planted keys, the hook refuses a force push, 235 cases for the settings parser | pass | 23.12.2026 |
+| `make test-host`: secret scan, force push, 254 cases for the settings parser, 28 for updates, CVE report | pass | 23.12.2026 |
 | `make parse`: no recipe of the layers fails | pass | 23.12.2026 |
+
+The scenarios ran in seven runs on four builds of the same day. Whatever changed between
+these builds was tested again afterwards. Stage 8 repeats all of them on one build.
 
 The skipped check is the TCP port scan over IPv6, because the test machine has no
 IPv6. The same machine has no KVM either, so QEMU emulated the processor.
 
 ## Measured sizes of the `vm` image
 
-| | Stage 1 | Stage 2 | Stage 3 | Stage 4 | Target |
-|---|---|---|---|---|---|
-| Disk image, raw | 89.0 MB | 90.0 MB | 90.0 MB | 90.0 MB | under 150 MB |
-| Disk image, qcow2 | 21.3 MB | 21.4 MB | 21.6 MB | 22.6 MB | |
-| Root file system, compressed | 13.9 MB | 14.8 MB | 15.0 MB | 16.0 MB | |
-| Boot image (kernel) | 6.1 MB | 6.1 MB | 6.1 MB | 6.1 MB | |
-| RAM in use when idle | 53 MB | 51 MB | 53 MB | 54 MB | under 100 MB |
+| | Stage 1 | Stage 2 | Stage 3 | Stage 4 | Stages 5 to 7 | Target |
+|---|---|---|---|---|---|---|
+| Disk image, raw | 89.0 MB | 90.0 MB | 90.0 MB | 90.0 MB | 90.0 MB | under 150 MB |
+| Disk image, qcow2 | 21.3 MB | 21.4 MB | 21.6 MB | 22.6 MB | 22.6 MB | |
+| Root file system, compressed | 13.9 MB | 14.8 MB | 15.0 MB | 16.0 MB | 16.1 MB | |
+| Boot image (kernel) | 6.1 MB | 6.1 MB | 6.1 MB | 6.1 MB | 6.1 MB | |
+| RAM in use when idle | 53 MB | 51 MB | 53 MB | 54 MB | 54 MB | under 100 MB |
 
 One MB is 1024 × 1024 bytes. At the first start the system adds a second pair of root
 partitions (49 MB) for updates, and `/var` takes the rest of the disk.
 
-| Module | Size of the file | RAM in use |
-|---|---|---|
-| `podman` | 24.3 MB | 130 MB for the whole system without a container |
-| `example`, only for the tests | 1.1 MB | |
+The RAM is that of a VM with 512 MB. With 1 GB it was 119 MB. Above 512 MB the kernel keeps
+33 MB free, so that it can make huge pages of 2 MB, and counts less of the file cache as
+available. Stage 8 turns huge pages off.
 
 ## Next step
 
-Stage 5: the updates are written, and their tests passed on images that already had
-parts of the later stages in them. They are repeated before the stage gets into this
-branch.
+Stage 6: the modules are written and tested. They get into this branch next, and after them
+the parts for physical machines and the installer.
 
 ## Known problems
 
-- The image has not run on a Proxmox host, only in plain QEMU with the same
-  virtual hardware.
+- The images have not run on a Proxmox host or on a physical machine, only in plain QEMU
+  with the same virtual hardware.
+- `make release` has not run as a whole yet, only its steps one by one.
+- The way to new signing keys has not been tried on a machine.
 - The licence of the project is open. The own recipes say `CLOSED` until the owner
   chooses one.
