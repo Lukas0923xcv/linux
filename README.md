@@ -1,9 +1,8 @@
 # Gneis
 
 A minimal, read-only Linux for servers, built from source with Yocto 6.0. It runs
-as a virtual machine on Proxmox VE and, later, on physical hardware. The base
-system has a firewall, SSH that is off until you turn it on, and no package
-manager.
+as a virtual machine on Proxmox VE or on a physical machine. The base system has
+a firewall, SSH that is off until you turn it on, and no package manager.
 
 Secure Boot with your own keys, a verified root file system and an encrypted disk
 are part of every machine.
@@ -33,8 +32,9 @@ a machine accepts updates only from the keys it was installed with. Whoever has
 these files can sign software for your machines, so the directory belongs on an
 encrypted disk. `GNEIS_KEYS` sets another place.
 
-The result is `build/images/gneis-vm-0.1.0.qcow2`, and the same as a raw image.
-`GNEIS_WORK` sets another place than `build/`.
+The result is in `build/images`: `gneis-vm-0.1.0.qcow2` for a virtual machine, the same
+as a raw image, and `gneis-installer-0.1.0.raw` for the USB stick that installs Gneis on
+a physical machine. `GNEIS_WORK` sets another place than `build/`.
 
 `make test` boots the image in QEMU and tests it from the outside. With access to
 `/dev/kvm` that takes a few minutes.
@@ -115,14 +115,72 @@ host without its `tpmstate0` volume, or when the Secure Boot keys change.
 Without `--tpmstate0`, the first start asks for a new passphrase on the console,
 and every later start asks for it again.
 
-### When the disk does not open
+## Install it on a physical machine
 
-The console says why and asks for the recovery key or the passphrase. After that,
-this command lets the new TPM open the disk again:
+The image for physical machines has the same programs and modules as the one for VMs.
+Its kernel has the drivers for common hardware, the microcode for processors of Intel
+and AMD, and the firmware that the network cards below need. The tests install it in
+QEMU, on SATA and NVMe disks. No real machine has run it yet.
+
+The machine needs:
+
+- an Intel or AMD processor with x86-64-v2
+- UEFI firmware where you can delete the Secure Boot keys
+- a SATA or NVMe disk with at least 2 GB. RAID and SAS controllers have no driver
+- a network card from the list below
+- a screen and a USB keyboard, or a serial console on the first port with 115200 baud
+- a TPM 2.0. Without one, somebody types a passphrase at every start
+
+Write the stick on your PC. Everything on it is lost. The first command shows its name,
+which goes into the second one in the place of `sdX`:
 
 ```bash
-gneis disk enroll-tpm
+lsblk --nodeps -o NAME,MODEL,SIZE,TRAN
 ```
+
+```bash
+sudo dd if=build/images/gneis-installer-0.1.0.raw of=/dev/sdX bs=4M conv=fsync status=progress
+```
+
+1. Take the stick out and put it in again. A small partition named `GNEIS` appears, on
+   Windows as well. Fill in the file `gneis.conf` on it, with the same settings as for
+   a VM. If the machine has more than one network card, `INTERFACE` can be the MAC
+   address of the one to use.
+2. In the firmware of the machine, turn on the TPM, set the SATA controller to AHCI, turn
+   off the compatibility mode (CSM) and delete all Secure Boot keys. Many call the state
+   after that the setup mode.
+3. Start from the stick. In the menu, choose `Enroll Secure Boot keys: auto`. After
+   another 15 seconds the machine stores the keys of Gneis and restarts.
+4. Start from the stick again. The installer shows the model, the size and the serial
+   number of each disk. Type the serial number of the one to erase. Before that it
+   changes nothing.
+5. Restart, and take the stick out. The rest is the same as the [first start of a
+   VM](#first-start).
+6. Delete `gneis.conf` from the stick. It has the hash of your password in it.
+
+From step 3 on, the firmware starts nothing but Gneis. A graphics or network card with
+firmware of its own, which Microsoft signed, may stay dark until the kernel runs. If the
+machine then has no picture at all, or to use it for something else, restore the
+factory keys in its firmware.
+
+### Network cards
+
+| Cards | Driver |
+|---|---|
+| Intel 82571 to 82574, 82583, and those on boards with a chipset of Intel (up to I219) | `e1000e` |
+| Intel 82575, 82576, 82580, I210, I211, I350, I354 | `igb` |
+| Intel I220, I221, I225, I226 | `igc` |
+| Intel 82598, 82599, X540, X550, E610 | `ixgbe` |
+| Intel X710, XL710, XXV710, X722 | `i40e` |
+| Intel E810, E822, E823, E825, E830, E835 | `ice` |
+| Realtek RTL8101 to RTL8106, RTL8110, RTL8111, RTL8117, RTL8125 to RTL8127, RTL8168, RTL8169, RTL8411 | `r8169` |
+| Broadcom BCM57xx with 1 Gbit/s, but not the families BCM5785 and BCM57780 | `tg3` |
+| Broadcom BCM57710 to BCM57712, BCM57800, BCM57810, BCM57811, BCM57840 | `bnx2x` |
+| Broadcom BCM573xx, BCM574xx, BCM575xx, BCM576xx | `bnxt_en` |
+| Mellanox and NVIDIA ConnectX-4 and later | `mlx5_core` |
+| Aquantia and Marvell AQC100 to AQC116 | `atlantic` |
+
+There is no driver for wireless cards and for cards at USB.
 
 ## Use it
 
@@ -571,8 +629,8 @@ cannot be changed.
 
 `make build` puts the system and all modules into `build/images/server`, next to a
 signed list of their checksums, and `make release` does the same for a tested version
-in `build/release/server`. Copy this directory to any HTTPS server and give the
-machines its address:
+in `build/release/server`. It is one directory for VMs and physical machines. Copy it to
+any HTTPS server and give the machines its address:
 
 ```
 UPDATE_URL=https://updates.example.net/gneis
@@ -614,10 +672,10 @@ so a database that a newer module has converted stays converted.
 make release
 ```
 
-This moves Yocto, the kernel, systemd and AppArmor to the newest point releases of
-their long-term branches and curl to its newest release, raises the version, builds, runs
-Yocto's CVE check and all tests, and puts the result into `build/release`. `VERSION=0.2.0`
-sets the version.
+This moves every pinned version to the newest release of its branch: Yocto, the kernel,
+firmware and microcode, systemd, AppArmor, curl, Go and the programs of the modules. Then it
+raises the version, builds, runs Yocto's CVE check and all tests, and puts the result into
+`build/release`. `VERSION=0.2.0` sets the version.
 
 The databases for the CVE check take another 10 GB in `build/`. Each release downloads
 them again, 0.9 GB in two files whose names start with `gitshallow_` and have `cvelistV5`
@@ -631,7 +689,8 @@ in `meta-gneis` needs a look.
 
 | In `build/release` | |
 |---|---|
-| `VERSION/gneis-vm-VERSION.qcow2` | For new machines |
+| `VERSION/gneis-vm-VERSION.qcow2` | For new virtual machines |
+| `VERSION/gneis-installer-VERSION.raw` | The USB stick for new physical machines |
 | `VERSION/*.spdx.json.gz` | The parts of the image and of each module (SBOM) |
 | `VERSION/cves.txt`, `cves.json` | The vulnerabilities that are open |
 | `VERSION/test-results.json` | What was tested |
@@ -671,6 +730,9 @@ releases, and you need the console and the recovery key of each machine once.
    Proxmox keeps the old EFI disk as an unused disk of the VM. You can remove it when the
    machine runs again.
 
+   On a physical machine, delete the Secure Boot keys in the firmware. Then hold the space
+   bar while it starts, and choose `Enroll Secure Boot keys: auto` in the menu.
+
    The TPM gives the key of the disk only to a machine with the firmware keys from
    before, so the console asks for the recovery key. After that:
 
@@ -684,6 +746,54 @@ releases, and you need the console and the recovery key of each machine once.
 
 The old set is then in a directory with the date. Keep it until every machine runs the
 new version.
+
+## When something goes wrong
+
+If the start fails, the console shows what failed and the machine starts again after a
+minute. There is no shell at this point, and no way around the encryption.
+
+### The disk does not open
+
+The console says why and asks for the recovery key or the passphrase. After that,
+this command lets the TPM open the disk again:
+
+```bash
+gneis disk enroll-tpm
+```
+
+### Nobody can log in to the new version
+
+Hold the space bar while the machine starts. In the menu that appears, choose the older
+version, log in there and run `gneis update back`, so that it stays. For a VM, the menu
+is on the screen in the web interface and in `qm terminal`.
+
+### The address, the SSH key or the password is lost
+
+With the password you log in on the console and run `gneis edit`. A VM also takes new
+settings from the Proxmox host. Change `gneis.conf` there, and run `qm shutdown 120`, the
+command with `--args` [from the installation](#run-it-on-proxmox-ve) and `qm start 120`.
+The new file replaces all settings of the machine, so rules from `gneis port` have to be
+in it as well.
+
+On a physical machine there is no such way, because whoever stands in front of it could
+use it too. What is left is to read the data and to install it again.
+
+### The machine does not start any more
+
+The partition with your data is ordinary LUKS2 with ext4, so any Linux can read it with
+the recovery key or the passphrase. Connect the disk to another machine or VM, and take
+its name there in the place of `sdX`:
+
+```bash
+sudo cryptsetup open /dev/sdX6 gneis
+```
+
+```bash
+sudo mount -o ro /dev/mapper/gneis /mnt
+```
+
+`/mnt` is then what was `/var`, and the settings are in `/mnt/lib/gneis/config`. On an
+NVMe disk the partition is `/dev/nvme0n1p6`.
 
 ## Work on it
 

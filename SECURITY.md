@@ -37,11 +37,31 @@ other secret.
 
 ### Physical hardware
 
-There is no image for physical machines yet. What follows is known in advance.
+The image for physical machines and the installer have only run in QEMU. Nobody has
+tried them on real hardware yet, and the following can only show there:
 
-Secure Boot takes the keys of Gneis alone, and they are RSA-4096. A few firmwares
-only support RSA-2048. The keys of Microsoft are missing, so a graphics or network
-card with firmware signed by Microsoft may show nothing before the kernel starts.
+- Secure Boot takes the keys of Gneis alone, and they are RSA-4096. A few firmwares only
+  support RSA-2048. The keys of Microsoft are missing, so a graphics or network card
+  with firmware signed by Microsoft may show nothing before the kernel starts.
+- The kernel stops all devices from writing to the memory while it takes over from the
+  firmware, and the IOMMU limits them after that. Some hardware does not start like
+  this. The options are part of the signed boot image, so turning one off takes a new
+  build.
+
+What the design leaves open:
+
+- `gneis.conf` with the hash of the console password is not protected on the stick, nor
+  on the disk between the installation and the first start. After that it is encrypted,
+  and the copy on the boot partition is overwritten. An SSD can keep the old content of
+  a block that was overwritten.
+- Whoever stands in front of the machine can change its firmware settings, unless they
+  have a password. Without Secure Boot the TPM does not give out the key of the disk,
+  but the machine starts any other system.
+- systemd encrypts what it exchanges with the TPM. That stops someone who only listens
+  on the wires of a separate TPM chip. A device that takes the place of the chip was not
+  looked at.
+- The machine ID comes from the firmware. Cheap boards can have the same one as others of
+  their kind. The machines then look the same to a DHCPv6 server.
 
 ### Older versions of Gneis
 
