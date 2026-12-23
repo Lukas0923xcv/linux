@@ -233,14 +233,14 @@ class VM:
 
     # Over the network --------------------------------------------------------
 
-    def ssh(self, key, command, source=None, address=None, options=(), timeout=20):
+    def ssh(self, key, command, source=None, address=None, options=(), timeout=20, stdin=subprocess.DEVNULL):
         """Runs a command over SSH, returns the exit code and the output."""
         arguments = ['ssh', '-F', '/dev/null', '-i', key, '-b', source or self.host, '-o', 'IdentitiesOnly=yes', '-o', 'BatchMode=yes',
                      '-o', 'StrictHostKeyChecking=accept-new', '-o', f'UserKnownHostsFile={self.dir}/known_hosts',
                      '-o', f'ConnectTimeout={timeout}']
         for option in options:
             arguments += option if isinstance(option, (list, tuple)) else ['-o', option]
-        result = subprocess.run([*arguments, f'root@{address or self.address}', command], stdin=subprocess.DEVNULL,
+        result = subprocess.run([*arguments, f'root@{address or self.address}', command], stdin=stdin,
                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=timeout * SLOW)
         return result.returncode, result.stdout
 

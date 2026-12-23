@@ -1,4 +1,5 @@
 """Boot, network, console and SSH access of the vm image."""
+import http.client
 import os
 import re
 import socket
@@ -28,10 +29,25 @@ def wait_for_port(vm, port, timeout=60):
     raise TestError(f'port {port} did not open')
 
 
+def page(vm, port):
+    """What a web server in the VM answers. While a container starts, podman itself holds
+    its port for a moment, and a connection from that time never gets an answer."""
+    for left in reversed(range(6)):
+        try:
+            connection = http.client.HTTPConnection(vm.address, port, timeout=5 * SLOW)
+            connection.request('GET', '/')
+            return connection.getresponse().read().decode()
+        except OSError:
+            if not left:
+                raise
+            time.sleep(1)
+
+
 def serve(vm, *options):
     """DNS for gneis.test and, with a range, DHCP."""
+    # With "local" it says that there is no IPv6 address. Without, it refuses the question.
     vm.helper('dnsmasq', '--keep-in-foreground', '--conf-file=/dev/null', f'--interface={vm.tap}', '--except-interface=lo', '--bind-interfaces',
-              '--no-resolv', '--no-hosts', '--user=root', '--pid-file=', f'--address=/gneis.test/{vm.host}', *options)
+              '--no-resolv', '--no-hosts', '--user=root', '--pid-file=', f'--address=/gneis.test/{vm.host}', '--local=/gneis.test/', *options)
 
 
 def over_ssh(t):
@@ -44,9 +60,11 @@ def over_ssh(t):
     return run
 
 
-def check_confinement(run):
-    """AppArmor refused nothing that a service needs, and every service has its profile."""
+def check_confinement(run, programs=None, refused=None):
+    """AppArmor refused nothing that a service needs, and every service has its profile.
+    A scenario can name programs without one, and a profile that has to refuse something."""
     log = run("journalctl -b -k -o cat --no-pager | grep 'apparmor=\"DENIED\"' | grep -v 'change_profile.*name=\"systemd\"' || :")
+    log = '\n'.join(line for line in log.splitlines() if not refused or f'profile="{refused}"' not in line)
     assert not log.strip(), log
     unconfined = run("""for i in /proc/[0-9]*; do
         read -r label <$i/attr/apparmor/current && [ -e $i/exe ] || continue
@@ -54,7 +72,8 @@ def check_confinement(run):
     done 2>/dev/null | grep '^unconfined'""")
     # The rest is PID 1, sshd until it starts the shell, and what an admin does.
     allowed = r'unconfined (/sbin/init|/usr/lib/systemd/systemd |/usr/sbin/(getty|sshd)|sshd|login|-?sh|tr|grep)\b'
-    others = [line for line in unconfined.splitlines() if not re.match(allowed, line)]
+    others = [line for line in unconfined.splitlines()
+              if not re.match(allowed, line) and not (programs and re.match(f'unconfined {programs} ', line))]
     assert not others, '\n'.join(others)
 
 
