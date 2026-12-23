@@ -11,6 +11,7 @@ IMAGE_INSTALL = "\
     e2fsprogs-e2fsck \
     e2fsprogs-mke2fs \
     gneis-base \
+    kernel-base \
     libnss-systemd \
     nftables \
     openssh-keygen \
@@ -48,6 +49,23 @@ gneis_finish_rootfs() {
 	# Comes with a package, and nothing in the image reads it.
 	rm -r ${IMAGE_ROOTFS}${sysconfdir}/busybox.links ${IMAGE_ROOTFS}${sysconfdir}/default \
 		${IMAGE_ROOTFS}${bindir}/scmp_sys_resolver
+	# The next files could not come with a package, because the account tools of Yocto
+	# write to them while the image is made.
+	ln -sfn ../run/gneis/shadow ${IMAGE_ROOTFS}${sysconfdir}/shadow
+	# The user IDs of containers. podman takes a range of its own for each container
+	# out of the first line. docker has one range for all, and wants an account for it.
+	printf '%s\n' containers:524288:1878458368 nobody:1878982656:65536 | \
+		tee ${IMAGE_ROOTFS}${sysconfdir}/subuid > ${IMAGE_ROOTFS}${sysconfdir}/subgid
+	# The list of all kernel modules, in place of the one that depmod made from the
+	# modules in this image.
+	for index in ${IMAGE_ROOTFS}${nonarch_libdir}/gneis/kernel/*; do
+		modules=${IMAGE_ROOTFS}${nonarch_base_libdir}/modules/$(basename $index)
+		install -d $modules
+		rm -f $modules/modules.*
+		mv $index/* $modules
+	done
+	rm -r ${IMAGE_ROOTFS}${nonarch_libdir}/gneis/kernel
+	rm -rf ${IMAGE_ROOTFS}${nonarch_base_libdir}/depmod.d
 	# /var is a separate file system. systemd-tmpfiles creates what it needs.
 	find ${IMAGE_ROOTFS}${localstatedir} -mindepth 1 -delete
 

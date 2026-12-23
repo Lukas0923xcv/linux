@@ -17,6 +17,7 @@ SRC_URI = "git://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git;protoc
            file://gneis-storage.cfg \
            file://gneis-net.cfg \
            file://gneis-hardening.cfg \
+           file://gneis-modules.cfg \
            file://0001-randstruct-accept-a-fixed-seed.patch"
 
 COMPATIBLE_MACHINE = "^gneis-x86-64$"
@@ -65,7 +66,30 @@ do_configure:append() {
 		> ${S}/drivers/tty/vt/defkeymap.c_shipped
 }
 
-# scripts/check-image compares it with the recommendations for a hardened kernel.
+# Each module is a package of its own, and no name carries the version.
+KERNEL_MODULE_PACKAGE_SUFFIX = ""
+KERNEL_MODULE_PROVIDE_VIRTUAL = "0"
+python () {
+    d.delVar('PKG:' + d.getVar('KERNEL_PACKAGE_NAME') + '-base')
+}
+
+# Every image gets the list of all modules, so that modprobe finds those that a
+# module of Gneis adds later. depmod would only list the ones in the image itself.
+# gneis-image.inc puts the files in their place.
+do_install:append() {
+	modules=${D}${nonarch_base_libdir}/modules
+	install -d ${WORKDIR}/index/lib ${D}${nonarch_libdir}/gneis/kernel/${KERNEL_VERSION}
+	ln -sfn $modules ${WORKDIR}/index/lib/modules
+	depmod -b ${WORKDIR}/index -F System.map ${KERNEL_VERSION}
+	mv $modules/${KERNEL_VERSION}/modules.*.bin $modules/${KERNEL_VERSION}/modules.softdep \
+		${D}${nonarch_libdir}/gneis/kernel/${KERNEL_VERSION}
+	rm $modules/${KERNEL_VERSION}/modules.*
+}
+FILES:${KERNEL_PACKAGE_NAME}-base = "${nonarch_libdir}/gneis/kernel"
+
+# scripts/check-image compares the configuration with the recommendations for a
+# hardened kernel. scripts/assemble signs the modules with sign-file.
 do_deploy:append() {
 	install -m 0644 ${B}/.config ${DEPLOYDIR}/kernel-config-${MACHINE}
+	install -m 0755 ${B}/scripts/sign-file ${DEPLOYDIR}/sign-file
 }
