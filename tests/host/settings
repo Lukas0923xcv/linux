@@ -88,6 +88,23 @@ for v in http://a.example.net https:// 'https://a b' https://user:pw@a.example.n
 	file:///etc/shadow; do
 	check bad UPDATE_URL "$v"
 done
+for v in 80/tcp@any 8080/tcp@192.0.2.0/24 5000-5010/udp@2001:db8::/32 22/udp@any 21/tcp@any 23-65535/tcp@any \
+	'80/tcp@any 443/tcp@any'; do
+	check good PORT_IN "$v"
+	check good PORT_OUT "$v"
+	check good PORT_OUT_CONTAINERS "$v"
+done
+for v in 80 80/tcp 80@any any 80/tcp@ 80/sctp@any 0/tcp@any 65536/tcp@any 90-80/tcp@any 80-90-100/tcp@any 80-/tcp@any \
+	-80/tcp@any 080/tcp@any 80/x/tcp@any 80/tcp@192.0.2.7/24 80/tcp@0.0.0.0/0 80/tcp@any@any '80/tcp@any;' \
+	80,443/tcp@any '80/tcp@any 443'; do
+	check bad PORT_IN "$v"
+	check bad PORT_OUT "$v"
+	check bad PORT_OUT_CONTAINERS "$v"
+done
+for v in 22/tcp@any 22-22/tcp@any 20-30/tcp@192.0.2.0/24 '80/tcp@any 1-65535/tcp@any'; do
+	check bad PORT_IN "$v"
+	check good PORT_OUT "$v"
+done
 check bad PATH /usr/bin
 check bad '' x
 

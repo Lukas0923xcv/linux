@@ -139,6 +139,26 @@ each() ( # CHECK "LIST": true when every entry of a non-empty list passes
 	for item; do "$check" "$item" || exit 1; done
 )
 
+is_port_number() { is_uint "$1" && [ "$1" -ge 1 ] && [ "$1" -le 65535 ]; }
+
+is_ports() { # 8080/tcp or 5000-5010/udp
+	local first=${1%%/*} last
+	case ${1#*/} in tcp | udp) ;; *) return 1 ;; esac
+	last=${first#*-} first=${first%%-*}
+	is_port_number "$first" && is_port_number "$last" && [ "$first" -le "$last" ]
+}
+
+is_port_rule() { # 8080/tcp@192.0.2.0/24 or 443/tcp@any
+	case $1 in *@*) ;; *) return 1 ;; esac
+	is_ports "${1%%@*}" && { [ "${1#*@}" = any ] || is_subnet "${1#*@}"; }
+}
+
+is_port_in() { # SSH has rules of its own, so that it never opens by accident
+	local ports=${1%%/*}
+	is_port_rule "$1" || return 1
+	case $1 in */tcp@*) [ "${ports%%-*}" -gt 22 ] || [ "${ports#*-}" -lt 22 ] ;; esac
+}
+
 is_ip() { is_ip4 "$1" || is_ip6 "$1"; }
 is_subnet() { is_subnet4 "$1" || is_subnet6 "$1"; }
 is_time_server() { is_ip "$1" || is_hostname "$1"; }
@@ -156,6 +176,13 @@ settings_value() { # KEY VALUE: prints what is wrong with the value
 		SSH) case $2 in on | off) ;; *) echo "must be on or off" ;; esac ;;
 		SSH_KEY) is_ssh_key "$2" || echo "must be one ssh-ed25519 or sk-ssh-ed25519@openssh.com public key" ;;
 		SSH_FROM) each is_subnet "$2" || echo "must be a list of subnets like 192.0.2.0/24, without host bits" ;;
+		PORT_IN)
+			each is_port_in "$2" ||
+				echo "must be a list like 8080/tcp@192.0.2.0/24 443/tcp@any, without port 22"
+			;;
+		PORT_OUT | PORT_OUT_CONTAINERS)
+			each is_port_rule "$2" || echo "must be a list like 443/tcp@any 25/tcp@192.0.2.0/24"
+			;;
 		ROOT_PASSWORD) is_password_hash "$2" || echo "must be a yescrypt (\$y\$) or SHA-512 (\$6\$) hash" ;;
 		UPDATE_URL | LOG_URL) is_https_url "$2" || echo "must be an https:// address without user, query or fragment" ;;
 		*) echo "is not a known setting" ;;

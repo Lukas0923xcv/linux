@@ -7,17 +7,35 @@ table inet gneis
 delete table inet gneis
 
 table inet gneis {
-	# Rules for incoming connections: SSH, "gneis port open" and modules.
+	# Rules for incoming connections: SSH and modules.
 	chain services {
 	}
 
-	# Rules for connections this system opens: updates and modules.
+	# Rules for connections this system opens: the log server, downloads and modules.
 	chain clients {
+	}
+
+	# Rules of modules for what passes through this system, to or from a container.
+	chain forwarded {
+	}
+
+	# "gneis port open": connections from outside to this system and to a container
+	# that publishes the port, and connections to the outside, from this system and
+	# from containers. Modules jump to the two for what is forwarded.
+	chain port_in {
+	}
+	chain port_in_forwarded {
+	}
+	chain port_out {
+	}
+	chain port_out_forwarded {
 	}
 
 	chain spoofed {
 		type filter hook prerouting priority raw; policy accept;
 		iif lo accept
+		ip daddr 127.0.0.0/8 counter drop
+		ip6 daddr ::1 counter drop
 		icmpv6 type { nd-neighbor-solicit, nd-neighbor-advert, nd-router-advert } ip6 hoplimit 255 accept
 		fib saddr . iif oif missing counter drop
 	}
@@ -30,6 +48,9 @@ table inet gneis {
 		icmpv6 type { nd-neighbor-solicit, nd-neighbor-advert, nd-router-advert } ip6 hoplimit 255 accept
 		ip6 saddr fe80::/10 udp sport 547 udp dport 546 accept
 		jump services
+		jump port_in
+		# Containers look for an IPv6 router. This is none, and no reason for a line in the log.
+		icmpv6 type nd-router-solicit counter drop
 		limit rate 6/minute burst 10 packets log prefix "gneis drop in: " level info
 		counter
 	}
@@ -38,6 +59,7 @@ table inet gneis {
 		type filter hook forward priority filter; policy drop;
 		ct state invalid counter drop
 		ct state { established, related } accept
+		jump forwarded
 		limit rate 6/minute burst 10 packets log prefix "gneis drop forward: " level info
 		counter
 	}
@@ -52,9 +74,11 @@ table inet gneis {
 		meta skuid "systemd-network" udp sport 68 udp dport 67 accept
 		meta skuid "systemd-network" ip6 daddr { fe80::/10, ff02::1:2 } udp sport 546 udp dport 547 accept
 		jump clients
+		jump port_out
 		limit rate 6/minute burst 10 packets log prefix "gneis drop out: " level info flags skuid
 		counter
 	}
 }
 
 include "/run/gneis/firewall.d/*.nft"
+include "/usr/lib/gneis/modules/*/firewall.nft"

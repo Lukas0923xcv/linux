@@ -20,6 +20,17 @@ SSH=off
 SSH_KEY=
 SSH_FROM=
 
+# Ports that "gneis port" opens, as a list of PORT/PROTOCOL@SUBNET, with "any" for
+# every address. PORT_IN is for connections to this system and its containers. The
+# others are for connections to the outside: PORT_OUT of this system itself,
+# PORT_OUT_CONTAINERS of its containers. Everything else is dropped.
+PORT_IN=
+PORT_OUT=
+PORT_OUT_CONTAINERS=
+
+# Server with the modules and updates, for example https://updates.example.net/gneis
+UPDATE_URL=
+
 # Server that gets a copy of the journal: systemd-journal-remote with HTTPS, for
 # example https://log.example.net. If its certificate comes from an authority of
 # your own, put that one into /etc/gneis/certificates/NAME.crt. A certificate for

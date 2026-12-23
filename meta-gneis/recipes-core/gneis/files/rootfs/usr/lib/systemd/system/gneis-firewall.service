@@ -1,7 +1,8 @@
 [Unit]
 Description=Load the firewall
 DefaultDependencies=no
-After=gneis-settings.service systemd-sysctl.service
+# The network waits for the modules too, once their start has been planned.
+After=gneis-settings.service systemd-sysctl.service gneis-modules-start.service
 Before=network-pre.target systemd-networkd.service
 Wants=network-pre.target
 Conflicts=shutdown.target
