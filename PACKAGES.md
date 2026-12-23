@@ -78,6 +78,32 @@ In `gneis-image-vm`.
 
 What a module adds to the base system. Kernel modules are packages of their own.
 
+### docker
+
+In `gneis-module-docker`.
+
+| Package | Why it is there |
+| --- | --- |
+| catatonit | First process of a container that is started with `--init` |
+| containerd | Stores images and starts containers, for dockerd |
+| containerd-shim | Stays with each container, takes its output and reports when it ends |
+| docker-moby | The service, `dockerd` |
+| docker-moby-cli | The command `docker` |
+| gneis-apparmor-parser | Stands in for `apparmor_parser`. Without a program of that name docker starts containers without a profile |
+| gneis-docker | Unit, firewall rules, settings and the AppArmor profile of the containers |
+| kernel-module-br-netfilter | Lets the firewall see what goes from one container to another. Without it docker does not start |
+| kernel-module-bridge | Connects the containers with each other and with the system |
+| kernel-module-llc | bridge needs it |
+| kernel-module-nf-conntrack-netlink | Removes connections from the table when a container is gone |
+| kernel-module-nf-nat | Changes addresses, for the three below |
+| kernel-module-nft-chain-nat | Rules that change addresses |
+| kernel-module-nft-masq | Connections of a container leave with the address of the system |
+| kernel-module-nft-nat | Passes a published port on to a container |
+| kernel-module-stp | bridge needs it |
+| kernel-module-veth | The network card of a container |
+| libsystemd0 | dockerd writes the output of the containers into the journal with it |
+| runc | Makes the namespaces and limits of a container and starts it |
+
 ### example
 
 In `gneis-module-example`, a template that the tests install. It is no part of a
@@ -87,6 +113,40 @@ release.
 | --- | --- |
 | gneis-example | Units, firewall rule, settings and AppArmor profile of the module |
 | kernel-module-veth | Only shows how a module names a kernel module |
+
+### k3s
+
+In `gneis-module-k3s`.
+
+| Package | Why it is there |
+| --- | --- |
+| containerd-shim | Stays with each pod, takes the output of its containers and reports when they end |
+| gneis-apparmor-parser | Stands in for `apparmor_parser`. Without a program of that name k3s starts pods without a profile |
+| gneis-k3s | Unit, firewall rules, settings, rules for pods and their AppArmor profile |
+| k3s | Kubernetes with its database and containerd in one program, `kubectl`, and the plugins that connect the pods |
+| kernel-module-br-netfilter | Lets the network policies see what goes from one pod to another |
+| kernel-module-bridge | Connects the pods with each other and with the system |
+| kernel-module-llc | bridge needs it |
+| kernel-module-nf-conntrack-netlink | Removes connections from the table when a pod is gone |
+| kernel-module-nf-nat | Changes addresses, for the three below |
+| kernel-module-nfnetlink-log | Reports what a network policy refused |
+| kernel-module-nft-chain-nat | Rules that change addresses |
+| kernel-module-nft-masq | Connections of a pod leave with the address of the system |
+| kernel-module-nft-nat | Passes a published port on to a pod |
+| kernel-module-nft-numgen | Spreads the connections to a service over its pods |
+| kernel-module-stp | bridge needs it |
+| kernel-module-veth | The network card of a pod |
+| runc | Makes the namespaces and limits of a container and starts it |
+
+### nginx
+
+In `gneis-module-nginx`.
+
+| Package | Why it is there |
+| --- | --- |
+| gneis-nginx | Unit, firewall rules, configuration and AppArmor profile of the module |
+| libpcre2 | Regular expressions in the configuration |
+| nginx | The web server |
 
 ### podman
 
@@ -115,3 +175,41 @@ In `gneis-module-podman`.
 | libsystemd0 | conmon and podman write into the journal and read from it with this |
 | netavark | Makes the networks of the containers and their firewall rules |
 | podman | The command `podman`, and `quadlet`, which makes units from container files |
+
+### postgresql
+
+In `gneis-module-postgresql`.
+
+| Package | Why it is there |
+| --- | --- |
+| gneis-postgresql | Units, configuration and AppArmor profiles of the module |
+| libpq5 | Connects psql and pg_dump to the server |
+| postgresql | The database server |
+| postgresql-client | `psql`, and `pg_dump` for backups |
+| postgresql-contrib | The extensions that belong to PostgreSQL, such as pgcrypto and pg_stat_statements |
+| postgresql-timezone | Time zones, because the base only has the one of the system |
+
+### unbound
+
+In `gneis-module-unbound`.
+
+| Package | Why it is there |
+| --- | --- |
+| gneis-unbound | Unit, firewall rule, configuration and AppArmor profile of the module |
+| unbound | The DNS server |
+
+### wireguard
+
+In `gneis-module-wireguard`.
+
+| Package | Why it is there |
+| --- | --- |
+| gneis-wireguard | Unit, firewall rules and AppArmor profile of the module |
+| kernel-module-ip6-udp-tunnel | Sends the packets of a tunnel over IPv6 |
+| kernel-module-libchacha | Encrypts, for libchacha20poly1305 |
+| kernel-module-libchacha20poly1305 | Encrypts and checks each packet |
+| kernel-module-libcurve25519 | Agrees on a key with the other side |
+| kernel-module-libpoly1305 | Detects a changed packet, for libchacha20poly1305 |
+| kernel-module-udp-tunnel | Sends the packets of a tunnel over IPv4 |
+| kernel-module-wireguard | The tunnels themselves |
+| wireguard-tools | `wg`, which makes keys and shows the state of the tunnels |
