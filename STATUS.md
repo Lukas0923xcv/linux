@@ -10,7 +10,7 @@ Last change: 23.12.2026
 | 4 Module system, podman | finished | `693f4ed` |
 | 5 Updates and rollback | finished | `684b4fc` |
 | 6 Remaining modules | finished | `990f277` |
-| 7 `metal` profile and installer | finished | |
+| 7 `metal` profile and installer | finished | `a5b1982` |
 | 8 Full test run and docs | open | |
 
 The tags `stage-1` and so on are missing on GitHub, because the environment of
