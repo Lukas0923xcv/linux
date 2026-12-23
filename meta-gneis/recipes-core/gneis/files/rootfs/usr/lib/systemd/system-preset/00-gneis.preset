@@ -2,11 +2,13 @@
 # are on it, but only start once "gneis" has written their configuration.
 enable getty@.service
 enable gneis-firewall.service
+enable gneis-health.service
 enable gneis-log.service
 enable gneis-modules.service
 enable gneis-modules-start.service
 enable gneis-power.service
 enable gneis-settings.service
+enable gneis-update.timer
 enable sshd.socket
 enable systemd-networkd.service
 enable systemd-networkd-wait-online.service

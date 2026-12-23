@@ -1,0 +1,22 @@
+# Looks at the state of a new version and tells the boot loader that it works.
+profile gneis-health flags=(attach_disconnected) {
+	include <gneis-base>
+	/usr/bin/{busybox,gneis,systemctl} mrix,
+	/usr/bin/{mount,umount}.util-linux mrix,
+	/usr/lib/systemd/systemd-bless-boot mrix,
+	/usr/lib/gneis/{,**} r,
+
+	capability sys_admin,
+	mount options=(rw, move) -> /efi/,
+	umount /efi/,
+
+	/efi/{,**} rw,
+	/proc/1/environ r,
+	/proc/sys/kernel/ngroups_max r,
+	/proc/uptime r,
+	/run/gneis/{,**} r,
+	/run/systemd/netif/state r,
+	/run/systemd/private rw,
+	/sys/{,**} r,
+	/var/lib/gneis/{,**} rw,
+}

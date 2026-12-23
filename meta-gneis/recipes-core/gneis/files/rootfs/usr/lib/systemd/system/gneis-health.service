@@ -1,0 +1,47 @@
+[Unit]
+Description=Check whether this new version works
+# The boot loader starts a new version three times at most, and then the previous
+# one again. This ends the counting once everything runs. It begins as soon as the
+# disk is open, so that it also notices a start that never comes to an end.
+ConditionPathExists=/sys/firmware/efi/efivars/LoaderBootCountPath-4a67b082-0a4c-41cf-b6c7-440b29bb8c4f
+DefaultDependencies=no
+RequiresMountsFor=/var/lib/gneis
+Conflicts=shutdown.target
+Before=shutdown.target
+FailureAction=reboot
+
+[Service]
+Type=exec
+ExecStart=/usr/bin/gneis update health
+RuntimeMaxSec=20min
+UMask=0077
+
+AppArmorProfile=gneis-health
+CapabilityBoundingSet=CAP_SYS_ADMIN
+DeviceAllow=block-* rw
+DevicePolicy=closed
+IPAddressDeny=any
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+NoNewPrivileges=yes
+PrivateNetwork=yes
+PrivateTmp=disconnected
+ProtectClock=yes
+ProtectControlGroups=yes
+ProtectHome=yes
+ProtectHostname=yes
+ProtectKernelLogs=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+ProtectSystem=strict
+ReadWritePaths=/run -/var/lib/gneis
+RestrictAddressFamilies=AF_UNIX
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service @mount
+SystemCallErrorNumber=EPERM
+
+[Install]
+WantedBy=sysinit.target
