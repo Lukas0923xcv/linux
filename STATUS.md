@@ -10,7 +10,7 @@ Last change: 23.12.2026
 | 4 Module system, podman | finished | `693f4ed` |
 | 5 Updates and rollback | finished | `684b4fc` |
 | 6 Remaining modules | finished | `990f277` |
-| 7 `metal` profile and installer | in progress | |
+| 7 `metal` profile and installer | finished | |
 | 8 Full test run and docs | open | |
 
 The tags `stage-1` and so on are missing on GitHub, because the environment of
@@ -66,10 +66,19 @@ available. Stage 8 turns huge pages off.
 | `wireguard` | 1.4 MB | 5 MB |
 | `example`, only for the tests | 1.1 MB | |
 
+## Measured sizes for physical machines
+
+| | |
+|---|---|
+| Image of the USB stick, raw | 96.6 MB |
+| Root file system, compressed | 19.1 MB |
+| Boot image (kernel and microcode) | 20.0 MB |
+| RAM in use when idle | 122 MB of 1 GB, see above |
+
 ## Next step
 
-Stage 7: the image for physical machines and the installer are written and tested. They get
-into this branch next.
+Stage 8: one run of `make release` with the newest pins and all tests, the way to new signing
+keys, and a second build in another place to compare the files.
 
 ## Known problems
 
