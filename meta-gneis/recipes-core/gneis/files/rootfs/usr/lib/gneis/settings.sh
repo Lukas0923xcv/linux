@@ -94,6 +94,16 @@ is_interface() {
 	[ ${#1} -le 15 ]
 }
 
+is_mac() { # 52:54:00:12:34:56
+	local group count=0 IFS=:
+	case $1 in *[!0-9a-fA-F:]* | :* | *: | *::*) return 1 ;; esac
+	for group in $1; do
+		[ ${#group} -eq 2 ] || return 1
+		count=$((count + 1))
+	done
+	[ $count -eq 6 ]
+}
+
 is_https_url() {
 	local rest host port
 	case $1 in https://*) rest=${1#https://} ;; *) return 1 ;; esac
@@ -166,7 +176,7 @@ is_time_server() { is_ip "$1" || is_hostname "$1"; }
 settings_value() { # KEY VALUE: prints what is wrong with the value
 	case $1 in
 		HOSTNAME) is_hostname "$2" || echo "is not a valid host name" ;;
-		INTERFACE) is_interface "$2" || echo "is not a valid interface name" ;;
+		INTERFACE) is_interface "$2" || is_mac "$2" || echo "must be the name or the MAC address of an interface" ;;
 		ADDRESS) is_address4 "$2" || echo "must look like 192.0.2.10/24" ;;
 		ADDRESS6) is_address6 "$2" || echo "must look like 2001:db8::10/64" ;;
 		GATEWAY) is_ip4 "$2" || echo "must look like 192.0.2.1" ;;

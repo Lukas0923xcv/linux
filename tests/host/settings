@@ -41,6 +41,11 @@ for v in on off no yes Auto; do check bad UPDATE "$v"; done
 for v in -a a- .a a. a..b 'a b' 'a;b' "a\$(id)" "$(printf '%065d' 1)"; do check bad HOSTNAME "$v"; done
 for v in eth0 ens18 enp1s0f0 br-lan vlan.10; do check good INTERFACE "$v"; done
 for v in .. . -x 'a b' a/b 'a]' 0123456789abcdef '*'; do check bad INTERFACE "$v"; done
+for v in 52:54:00:12:34:56 aa:BB:cc:DD:ee:0f; do check good INTERFACE "$v"; done
+for v in 52:54:00:12:34 52:54:00:12:34:56:78 5:54:00:12:34:56 :54:00:12:34:56 52:54:00:12:34: \
+	52::00:12:34:56 52-54-00-12-34-56 52:54:00:12:34:5g "52:54:00:12:34:56 eth0"; do
+	check bad INTERFACE "$v"
+done
 for v in 192.0.2.10/24 10.0.0.1/8 192.0.2.10/32; do check good ADDRESS "$v"; done
 for v in 192.0.2.10 192.0.2/24 192.0.2.256/24 192.0.2.10/33 192.0.2.10/0 192.0.2.10/24/8 \
 	192.0.2.010/24 1.2.3.4.5/24 .1.2.3/24 1..2.3/24 '1.2.3.4 /24' 2001:db8::1/64 /24 1.2.3.4/; do

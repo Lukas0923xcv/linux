@@ -4,7 +4,8 @@
 HOSTNAME=
 
 # Without ADDRESS and ADDRESS6 the network is configured with DHCP and IPv6
-# router advertisements. INTERFACE is needed with more than one network card.
+# router advertisements. With more than one network card, INTERFACE is the name of
+# the one to use, or its MAC address.
 INTERFACE=
 ADDRESS=
 GATEWAY=
