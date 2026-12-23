@@ -1,0 +1,13 @@
+# The pods are behind the bridge cni0. k3s has tables of its own for services and network
+# policies, and cannot open anything there that is not open here.
+define pods = "cni0"
+
+# The API of Kubernetes, and the kubelet for the metrics server
+add rule inet gneis services iifname $pods tcp dport { 6443, 10250 } accept
+add rule inet gneis clients oifname $pods accept
+# Network policies can limit what goes from one pod to another.
+add rule inet gneis forwarded iifname $pods oifname $pods accept
+# A NodePort or hostPort still needs "gneis port open ... --from".
+add rule inet gneis forwarded oifname $pods ct status dnat jump port_in_forwarded
+# From a pod to the network: "gneis port open ... --to ... --containers".
+add rule inet gneis forwarded iifname $pods oifname != $pods jump port_out_forwarded

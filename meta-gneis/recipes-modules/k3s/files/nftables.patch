@@ -1,0 +1,94 @@
+Use nftables for the network of the pods
+
+k3s 1.37 always uses iptables for the rules of flannel and for network policies, and
+skips the policies without an error when ipset is missing. Both of its libraries can
+use nftables, so this only calls the other half of them. kube-proxy has an option.
+
+Upstream-Status: Inappropriate [k3s wants to support systems without nftables]
+
+diff --git a/pkg/agent/flannel/flannel.go b/pkg/agent/flannel/flannel.go
+index 2cd06a2..c851178 100644
+--- a/pkg/agent/flannel/flannel.go
++++ b/pkg/agent/flannel/flannel.go
+@@ -27,7 +27,7 @@ import (
+ 	"github.com/flannel-io/flannel/pkg/backend"
+ 	"github.com/flannel-io/flannel/pkg/ip"
+ 	"github.com/flannel-io/flannel/pkg/subnet/kube"
+-	"github.com/flannel-io/flannel/pkg/trafficmngr/iptables"
++	"github.com/flannel-io/flannel/pkg/trafficmngr/nftables"
+ 	"github.com/joho/godotenv"
+ 	"github.com/k3s-io/k3s/pkg/util/errors"
+ 	"github.com/sirupsen/logrus"
+@@ -89,10 +89,10 @@ func flannel(ctx context.Context, wg *sync.WaitGroup, flannelIface *net.Interfac
+ 	if err != nil {
+ 		return errors.WithMessage(err, "failed to register flannel network")
+ 	}
+-	trafficMngr := &iptables.IPTablesManager{}
++	trafficMngr := &nftables.NFTablesManager{}
+ 	err = trafficMngr.Init(ctx)
+ 	if err != nil {
+-		return errors.WithMessage(err, "failed to initialize flannel ipTables manager")
++		return errors.WithMessage(err, "failed to initialize flannel nftables manager")
+ 	}
+ 
+ 	if nm.IPv4Enabled() && config.Network.Empty() {
+diff --git a/pkg/agent/netpol/netpol.go b/pkg/agent/netpol/netpol.go
+index b04be63..27b68fc 100644
+--- a/pkg/agent/netpol/netpol.go
++++ b/pkg/agent/netpol/netpol.go
+@@ -21,7 +21,6 @@ import (
+ 	krmetrics "github.com/cloudnativelabs/kube-router/v2/pkg/metrics"
+ 	"github.com/cloudnativelabs/kube-router/v2/pkg/options"
+ 	"github.com/cloudnativelabs/kube-router/v2/pkg/svcip"
+-	"github.com/cloudnativelabs/kube-router/v2/pkg/utils"
+ 	"github.com/cloudnativelabs/kube-router/v2/pkg/version"
+ 	"github.com/k3s-io/k3s/pkg/daemons/config"
+ 	"github.com/k3s-io/k3s/pkg/metrics"
+@@ -56,17 +55,6 @@ func init() {
+ // It converts the k3s config.Node into kube-router configuration (only the
+ // subset of options needed for netpol controller).
+ func Run(ctx context.Context, wg *sync.WaitGroup, nodeConfig *config.Node) error {
+-	set, err := utils.NewIPSet(false)
+-	if err != nil {
+-		logrus.Warnf("Skipping network policy controller start, ipset unavailable: %v", err)
+-		return nil
+-	}
+-
+-	if err := set.Save(); err != nil {
+-		logrus.Warnf("Skipping network policy controller start, ipset save failed: %v", err)
+-		return nil
+-	}
+-
+ 	restConfig, err := util.GetRESTConfig(nodeConfig.AgentConfig.KubeConfigK3sController)
+ 	if err != nil {
+ 		return err
+@@ -126,7 +114,7 @@ func Run(ctx context.Context, wg *sync.WaitGroup, nodeConfig *config.Node) error
+ 	krConfig.RunRouter = false
+ 	krConfig.RunServiceProxy = false
+ 	krConfig.StrictExternalIPValidation = false
+-	krConfig.UseNftablesForNetpol = false
++	krConfig.UseNftablesForNetpol = true
+ 
+ 	stopCh := ctx.Done()
+ 	healthCh := make(chan *healthcheck.ControllerHeartbeat)
+@@ -140,9 +128,9 @@ func Run(ctx context.Context, wg *sync.WaitGroup, nodeConfig *config.Node) error
+ 	informerFactory.Start(stopCh)
+ 	informerFactory.WaitForCacheSync(stopCh)
+ 
+-	iptablesCmdHandlers, ipSetHandlers, err := netpol.NewIPTablesHandlers(krConfig)
++	nftablesInterfaces, err := netpol.NewKnftablesInterfaces(ctx, krConfig)
+ 	if err != nil {
+-		return errors.WithMessage(err, "failed to create iptables handler")
++		return errors.WithMessage(err, "failed to create nftables interfaces")
+ 	}
+ 
+ 	ipValidator, err := svcip.NewValidator(svcip.Config{
+@@ -176,7 +164,7 @@ func Run(ctx context.Context, wg *sync.WaitGroup, nodeConfig *config.Node) error
+ 	go metricsRunCheck(mc, healthCh, stopCh, wg)
+ 
+ 	npc, err := netpol.NewNetworkPolicyController(client, krConfig, krInformers, &sync.Mutex{}, nil,
+-		iptablesCmdHandlers, ipSetHandlers, ipValidator, nil)
++		nil, nil, ipValidator, nftablesInterfaces)
+ 	if err != nil {
+ 		return errors.WithMessage(err, "unable to initialize network policy controller")
+ 	}

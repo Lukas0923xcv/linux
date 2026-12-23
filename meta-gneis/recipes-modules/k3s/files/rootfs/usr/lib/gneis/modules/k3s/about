@@ -1,0 +1,27 @@
+Kubernetes in one program (k3s), on this system alone
+
+It needs about 400 MB of memory for itself. "kubectl get nodes" works for root right
+after the start. What runs in the cluster at first: CoreDNS, local storage and the
+metrics server. Traefik, the load balancer and the Helm controller of k3s are left out.
+
+Nothing gets in or out until you allow it:
+
+  gneis port open 443/tcp --to any
+                               let this system download images
+  gneis port open 30080/tcp --from SUBNET
+                               reach a service of the type NodePort, or a hostPort
+  gneis port open 6443/tcp --from SUBNET
+                               use kubectl on another computer
+  gneis port open 443/tcp --to any --containers
+                               let the pods connect to others
+
+Settings go into /etc/rancher/k3s/config.yaml. After a change: systemctl restart k3s
+
+Pods have to follow the "restricted" rules of Kubernetes: no root, no rights, nothing of
+this system. A namespace that needs more gets a label:
+
+  kubectl label namespace NAME pod-security.kubernetes.io/enforce=baseline
+
+Weaker than the base: the system forwards packets, root may make user namespaces, programs
+may ask for more memory than there is, and the service has most rights of root. Whoever
+may start a privileged pod, or reads /etc/rancher/k3s/k3s.yaml, can do everything.

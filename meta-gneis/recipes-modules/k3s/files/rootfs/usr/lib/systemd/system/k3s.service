@@ -1,0 +1,72 @@
+[Unit]
+Description=Kubernetes
+Documentation=https://docs.k3s.io
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=notify
+Environment=PATH=/usr/libexec/k3s:/usr/bin:/usr/sbin
+ExecStart=/usr/bin/k3s server \
+	--disable=servicelb --disable-helm-controller \
+	--flannel-backend=host-gw --flannel-cni-conf=/usr/lib/gneis/modules/k3s/cni.conflist \
+	--kube-proxy-arg=proxy-mode=nftables --kube-proxy-arg=conntrack-max-per-core=0 \
+	--kube-proxy-arg=conntrack-tcp-timeout-close-wait=0s \
+	--kube-proxy-arg=conntrack-tcp-timeout-established=0s \
+	--protect-kernel-defaults --secrets-encryption \
+	--kube-apiserver-arg=admission-control-config-file=/usr/lib/gneis/modules/k3s/admission.yaml \
+	--kubelet-arg=seccomp-default=true --kubelet-arg=pod-max-pids=4096 \
+	--resolv-conf=/run/systemd/resolve/resolv.conf
+ExecStopPost=/usr/libexec/gneis-k3s-stop
+KillMode=mixed
+LimitNOFILE=1048576
+Restart=on-failure
+RestartSec=5
+RuntimeDirectory=flannel k3s
+RuntimeDirectoryMode=0711
+TimeoutStartSec=15min
+TimeoutStopSec=2min
+
+# All pods run in the control group of this service, below k3s itself, and leave some
+# processes for the rest of the system. With this variable k3s would ask systemd to make
+# the groups, which it cannot reach.
+Delegate=yes
+DelegateSubgroup=k3s
+ProtectControlGroups=private
+TasksMax=80%
+UnsetEnvironment=INVOCATION_ID
+
+# What this service may not do, no pod can. What is not limited here, pods need: a file
+# system of their own with a fresh /proc and /sys, user namespaces, and programs that
+# change the user. The kubelet reads messages of the kernel to notice when a process was
+# killed because memory ran out.
+CapabilityBoundingSet=~CAP_AUDIT_CONTROL CAP_AUDIT_READ CAP_BLOCK_SUSPEND CAP_BPF CAP_IPC_LOCK
+CapabilityBoundingSet=~CAP_LEASE CAP_LINUX_IMMUTABLE CAP_MAC_ADMIN CAP_MAC_OVERRIDE CAP_PERFMON
+CapabilityBoundingSet=~CAP_SYS_BOOT CAP_SYS_MODULE CAP_SYS_NICE CAP_SYS_PACCT CAP_SYS_RAWIO
+CapabilityBoundingSet=~CAP_SYS_TIME CAP_SYS_TTY_CONFIG CAP_WAKE_ALARM
+DeviceAllow=/dev/kmsg r
+DevicePolicy=closed
+LockPersonality=yes
+PrivateTmp=disconnected
+ProtectClock=yes
+ProtectHome=yes
+ProtectHostname=private
+ProtectKernelModules=yes
+ProtectSystem=strict
+ReadWritePaths=/var/lib/cni /var/lib/kubelet /var/lib/rancher /var/log/containers /var/log/pods
+# Without AF_PACKET no pod can pretend to be another one on the bridge.
+RestrictAddressFamilies=AF_INET AF_INET6 AF_NETLINK AF_UNIX
+RestrictRealtime=yes
+SystemCallArchitectures=native
+SystemCallFilter=~@clock @cpu-emulation @module @obsolete @raw-io @reboot @swap
+SystemCallErrorNumber=EPERM
+# The programs that look after a container always have their sockets here, those of the
+# module docker as well.
+TemporaryFileSystem=/run/containerd:mode=0711 /run/netns:mode=0755
+# Neither the socket of systemd nor the settings and keys of the rest of the system
+TemporaryFileSystem=/run/systemd:ro /var/lib/gneis:ro
+BindReadOnlyPaths=/run/systemd/journal /run/systemd/notify /run/systemd/resolve
+BindPaths=/var/lib/gneis/config/rancher
+
+[Install]
+WantedBy=multi-user.target

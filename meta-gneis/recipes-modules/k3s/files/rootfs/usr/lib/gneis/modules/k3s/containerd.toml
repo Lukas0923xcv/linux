@@ -1,0 +1,5 @@
+version = 3
+
+# Programs that change containers while they are made. It would wait for them on a socket.
+[plugins.'io.containerd.nri.v1.nri']
+  disable = true

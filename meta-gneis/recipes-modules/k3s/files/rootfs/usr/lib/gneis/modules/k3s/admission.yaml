@@ -1,0 +1,15 @@
+# Every pod has to follow the strictest of the rules that Kubernetes brings, unless a
+# label at its namespace says something else. The namespace of k3s itself is left out.
+apiVersion: apiserver.config.k8s.io/v1
+kind: AdmissionConfiguration
+plugins:
+  - name: PodSecurity
+    configuration:
+      apiVersion: pod-security.admission.config.k8s.io/v1
+      kind: PodSecurityConfiguration
+      defaults:
+        enforce: restricted
+        audit: restricted
+        warn: restricted
+      exemptions:
+        namespaces: [kube-system]

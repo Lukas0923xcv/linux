@@ -1,0 +1,26 @@
+#!/bin/sh
+# k3s leaves the pods running when it stops. systemd is about to kill them, so this asks
+# their containers to stop first. Then it takes away the network: after "gneis module
+# remove" nothing of it may be left.
+
+processes() { find /sys/fs/cgroup/kubepods -name cgroup.procs -exec cat {} \; 2>/dev/null; }
+
+# The first process of a container was started by one that is not in a pod.
+pods=" $(processes | tr '\n' ' ')"
+for process in $pods; do
+	parent=$(sed -n 's/^PPid:\t//p' "/proc/$process/status" 2>/dev/null)
+	case $pods in *" $parent "*) ;; *) kill "$process" 2>/dev/null ;; esac
+done
+seconds=0
+while [ -n "$(processes)" ] && [ "$seconds" -lt 30 ]; do
+	sleep 1
+	seconds=$((seconds + 1))
+done
+
+nft list tables |
+	grep -E ' (cni_hostport|flannel-ipv[46]|kube-proxy|kube-router-filter-ipv[46])$' |
+	while read -r table; do
+		# shellcheck disable=SC2086 # it is "table", the family and the name
+		nft delete $table
+	done
+[ ! -e /sys/class/net/cni0 ] || ip link delete cni0

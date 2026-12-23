@@ -1,0 +1,28 @@
+Confine the first process of a pod with AppArmor
+
+Every pod has a small process that holds its namespaces. containerd gives it a filter for
+system calls and no AppArmor profile. Here it gets the same one as the containers.
+
+Upstream-Status: Inappropriate [AppArmor is always on here]
+
+diff --git a/internal/cri/server/podsandbox/sandbox_run_linux.go b/internal/cri/server/podsandbox/sandbox_run_linux.go
+index 997c6f8..5980fde 100644
+--- a/internal/cri/server/podsandbox/sandbox_run_linux.go
++++ b/internal/cri/server/podsandbox/sandbox_run_linux.go
+@@ -242,6 +242,16 @@ func (c *Controller) sandboxContainerSpecOpts(config *runtime.PodSandboxConfig,
+ 		specOpts = append(specOpts, seccompSpecOpts)
+ 	}
+ 
++	// The first process does the same in every pod, so it never needs to be privileged.
++	// On Gneis, AppArmor is always on.
++	apparmorSpecOpts, err := sputil.GenerateApparmorSpecOpts(nil, false, true)
++	if err != nil {
++		return nil, fmt.Errorf("failed to generate apparmor spec opts: %w", err)
++	}
++	if apparmorSpecOpts != nil {
++		specOpts = append(specOpts, apparmorSpecOpts)
++	}
++
+ 	userstr, err := criutil.GenerateUserString(
+ 		"",
+ 		securityContext.GetRunAsUser(),

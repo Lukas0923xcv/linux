@@ -1,0 +1,21 @@
+{
+  "name": "cbr0",
+  "cniVersion": "1.0.0",
+  "plugins": [
+    {
+      "type": "flannel",
+      "delegate": {
+        "forceAddress": true,
+        "hairpinMode": true,
+        "isDefaultGateway": true
+      }
+    },
+    {
+      "type": "portmap",
+      "backend": "nftables",
+      "capabilities": {
+        "portMappings": true
+      }
+    }
+  ]
+}
