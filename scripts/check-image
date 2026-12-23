@@ -36,13 +36,23 @@ MODULE = 'gneis-module-'
 
 # Higher is worse. systemd itself calls everything up to 5 "OK".
 EXPOSURE = 4.5
+# Containers inherit the limits of these services, so they only have those that programs
+# in a container can live with.
+HIGHER_EXPOSURE = {'docker.service': 6.0, 'k3s.service': 6.0}
 # These three start the shell of the admin, who has to be able to do everything.
 # The part of sshd that talks to strangers has an AppArmor profile.
 NOT_SANDBOXED = {'getty@.service', 'serial-getty@.service', 'sshd@.service'}
 
 # Programs without control flow protection, because their compiler cannot do it.
 NO_CONTROL_FLOW = {
+    '/usr/bin/containerd': 'Go',
+    '/usr/bin/containerd-shim-runc-v2': 'Go',
+    '/usr/bin/docker': 'Go',
+    '/usr/bin/dockerd': 'Go',
+    '/usr/bin/k3s': 'Go',
     '/usr/bin/podman': 'Go',
+    '/usr/bin/runc': 'Go',
+    '/usr/libexec/k3s/cni': 'Go',
     '/usr/libexec/podman/quadlet': 'Go',
     '/usr/libexec/podman/aardvark-dns': 'Rust',
     '/usr/libexec/podman/netavark': 'Rust',
@@ -188,8 +198,9 @@ def check_services(root, only=None):
     if len(rated) != len(units) or not units:
         sys.exit('check-image: cannot read the output of systemd-analyze')
     for name, rating in rated:
-        if float(rating) > EXPOSURE:
-            yield f'{name}: exposure {rating}, the limit is {EXPOSURE}'
+        limit = HIGHER_EXPOSURE.get(name, EXPOSURE)
+        if float(rating) > limit:
+            yield f'{name}: exposure {rating}, the limit is {limit}'
 
 
 # Kernel ------------------------------------------------------------------------
