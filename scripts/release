@@ -1,0 +1,95 @@
+#!/usr/bin/env bash
+# Makes a release in one step: moves to the newest point releases, builds, checks for
+# known vulnerabilities, tests, and puts the result into the work directory:
+#
+#   release/VERSION   the images, the SBOMs, the CVE report and the test results
+#   release/server    the files for the update server, with those of earlier releases
+#
+#   scripts/release [VERSION]
+#
+# Without VERSION it takes the next one, for example 0.1.1 after 0.1.0. After a failure it
+# can be started again. The last step is a commit and a tag. It pushes nothing.
+#
+# GNEIS_WORK    work directory (default: build/ in this repository)
+# UPDATE=no     keeps the pins as they are
+set -euo pipefail
+
+root=$(cd "$(dirname "$0")/.." && pwd)
+cd "$root"
+work=${GNEIS_WORK:-$root/build}
+distro=meta-gneis/conf/distro/gneis.conf
+mapfile -t pins < <(grep -o 'meta-gneis/[^ ;]*' scripts/update-pins)
+pins+=(kas/gneis.yml "$distro")
+
+version_in() { sed -n 's/^DISTRO_VERSION = "\(.*\)"$/\1/p'; }
+step() { printf '\n== %s\n' "$*"; }
+
+# A tag has to stand for exactly what was built. Only an earlier try may have left
+# changes, and it changes nothing but the pins.
+changed=$(git status --porcelain -- . "${pins[@]/#/:!}")
+if [[ -n $changed ]]; then
+    printf 'release: commit these changes first:\n%s\n' "$changed" >&2
+    exit 1
+fi
+old=$(git show "HEAD:$distro" | version_in)
+version=${1:-$old}
+if [[ $# == 0 ]] && git rev-parse -q --verify "refs/tags/v$old" >/dev/null; then
+    version=${old%.*}.$((${old##*.} + 1))
+fi
+if [[ ! $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+    echo "release: a version looks like 0.1.0, not \"$version\"" >&2
+    exit 2
+fi
+if git rev-parse -q --verify "refs/tags/v$version" >/dev/null; then
+    echo "release: $version exists already" >&2
+    exit 1
+fi
+if [[ $(printf '%s\n' "$old" "$version" | sort -V | tail -1) != "$version" ]]; then
+    echo "release: $version is older than $old, and no system would take it" >&2
+    exit 1
+fi
+
+step "Pins"
+[[ ${UPDATE:-yes} == no ]] || scripts/update-pins
+sed -i "s/^DISTRO_VERSION = .*/DISTRO_VERSION = \"$version\"/" "$distro"
+git --no-pager diff --stat
+
+step "Checks of the repository"
+make lint secret-scan test-host
+
+step "Build of $version"
+scripts/build --release
+
+step "Tests"
+make test RESULTS="$work/tests/release-$version-$(date +%Y%m%d-%H%M%S)"
+results=$(printf '%s\n' "$work/tests/release-$version"-*/results.json | tail -1)
+
+step "Release"
+out=$work/release/$version server=$work/release/server
+mkdir -p "$out" "$server"
+cp "$work/images/gneis-vm-$version.qcow2" "$work/images/cves.txt" "$work/images/cves.json" "$out"
+cp "$results" "$out/test-results.json"
+for file in "$work"/build/tmp/deploy/images/gneis-x86-64/gneis-*-gneis-x86-64.rootfs.spdx.json; do
+    name=${file##*/}
+    gzip -9n <"$file" >"$out/${name%-gneis-x86-64*}-$version.spdx.json.gz"
+done
+for file in "$work/images/server"/*_"$version"[._]*; do
+    # The module "example" is for the tests and for reading.
+    [[ $file == */example_* ]] || cp "$file" "$server"
+done
+for directory in "$out" "$server"; do
+    scripts/container sign scripts/sign-list "/work/${directory#"$work/"}" /keys/update.key
+done
+
+git add "${pins[@]}"
+git diff --cached --quiet || git commit --quiet --message "Release $version"
+git tag --annotate "v$version" --message "Gneis $version"
+
+cat <<END
+
+Gneis $version is ready:
+  $out
+  $server
+Copy the second directory to the update server, and push the commit with its tag:
+  git push origin HEAD v$version
+END

@@ -1,0 +1,116 @@
+#!/usr/bin/env bash
+# Moves every pin to the newest point release of the branch it is on. "make release"
+# starts with it. It changes files and commits nothing, so "git diff" shows what moved.
+#
+#   scripts/update-pins
+set -euo pipefail
+
+root=$(cd "$(dirname "$0")/.." && pwd)
+cd "$root"
+
+# Prints the highest number that follows PREFIX in a tag, and the commit of this tag.
+# For a signed tag, the commit is on a second line that ends with ^{}.
+newest_tag() { # URL PREFIX
+    git ls-remote --tags "$1" "refs/tags/$2*" | awk -v prefix="refs/tags/$2" '
+        {
+            peeled = sub(/\^\{\}$/, "", $2)
+            if (peeled || !($2 in commit)) commit[$2] = $1
+        }
+        END {
+            for (tag in commit) {
+                number = substr(tag, length(prefix) + 1)
+                if (number ~ /^[0-9]+$/) print number, commit[tag]
+            }
+        }' | sort -n | tail -1
+}
+
+# Sets "number" and "commit" to the newest release after OLD, which looks like v6.18.70.
+# The first server that answers decides.
+find_newest() { # OLD URL...
+    local old=$1 url
+    shift
+    number='' commit=''
+    for url; do
+        read -r number commit < <(newest_tag "$url" "${old%.*}.") && break
+    done
+    if [[ -z $commit ]]; then
+        echo "update-pins: no release like $old on $*" >&2
+        exit 1
+    fi
+    if (( number < ${old##*.} )); then
+        echo "update-pins: $url only has ${old%.*}.$number, which is older than $old" >&2
+        exit 1
+    fi
+}
+
+moved() { # NAME OLD NEW
+    if [[ $2 == "$3" ]]; then
+        echo "$1: $2, no change"
+    else
+        echo "$1: $2 -> $3"
+    fi
+}
+
+layers() {
+    local line name='' url='' tag='' old text=''
+    while IFS= read -r line; do
+        case $line in
+            "  "[a-z]*:) name=${line%:} name=${name// /} ;;
+            "    url: "*) url=${line#*: } ;;
+            "    tag: "*)
+                tag=${line#*: }
+                find_newest "$tag" "$url"
+                line="    tag: ${tag%.*}.$number"
+                ;;
+            "    branch: "*)
+                tag=''
+                commit=$(git ls-remote "$url" "refs/heads/${line#*: }" | cut -f 1)
+                [[ -n $commit ]] || { echo "update-pins: $url has no branch ${line#*: }" >&2; exit 1; }
+                ;;
+            "    commit: "*)
+                old=${line#*: }
+                line="    commit: $commit"
+                if [[ -n $tag ]]; then
+                    moved "$name" "$tag" "${tag%.*}.$number" >&2
+                else
+                    moved "$name" "${old:0:12}" "${commit:0:12}" >&2
+                fi
+                ;;
+        esac
+        text+=$line$'\n'
+    done <kas/gneis.yml
+    printf %s "$text" >kas/gneis.yml
+}
+
+recipe() { # FILE VARIABLE-WITH-VERSION VARIABLE-WITH-COMMIT TAG-PREFIX URL...
+    local file=$1 version=$2 revision=$3 prefix=$4 old name
+    shift 4
+    old=$(sed -n "s/^$version = \"\(.*\)\"$/\1/p" "$file")
+    find_newest "$prefix$old" "$@"
+    sed -i "s/^$version = .*/$version = \"${old%.*}.$number\"/; s/^$revision = .*/$revision = \"$commit\"/" "$file"
+    name=${file##*/}
+    moved "${name%%[_.]*}" "$old" "${old%.*}.$number"
+}
+
+# curl only repairs its newest release, which is an archive. Its checksum comes from GitHub, and
+# the build then compares it with the archive on curl.se.
+curl_release() {
+    local file=meta-gneis/recipes-support/curl/curl_%.bbappend url=https://github.com/curl/curl
+    local old new sum
+    old=$(sed -n 's/^PV:class-target = "\(.*\)"$/\1/p' "$file")
+    new=$(git ls-remote --tags "$url.git" 'refs/tags/curl-8_*' |
+        sed -n 's|.*refs/tags/curl-\([0-9_]*\)$|\1|p' | tr _ . | sort -V | tail -1)
+    sum=$(curl -fsSL "$url/releases/download/curl-${new//./_}/curl-$new.tar.xz" | sha256sum | cut -d ' ' -f 1)
+    sed -i "s/^PV:class-target = .*/PV:class-target = \"$new\"/; s/^CHECKSUM = .*/CHECKSUM = \"$sum\"/" "$file"
+    moved curl "$old" "$new"
+}
+
+layers 2>&1
+recipe meta-gneis/recipes-kernel/linux/linux-gneis_6.18.bb LINUX_VERSION SRCREV_machine v \
+    https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git https://github.com/gregkh/linux.git
+recipe meta-gneis/recipes-core/systemd/systemd-version.inc PV SRCREV v https://github.com/systemd/systemd.git
+curl_release
+recipe meta-gneis/recipes-devtools/go/go-version.inc PV SRCREV go https://github.com/golang/go.git
+recipe meta-gneis/recipes-support/apparmor/apparmor_4.0.bb PV SRCREV v https://gitlab.com/apparmor/apparmor.git
+recipe meta-gneis/recipes-modules/podman/podman_%.bbappend PV SRCREV v https://github.com/containers/podman.git
+recipe meta-gneis/recipes-modules/podman/crun_%.bbappend PV SRCREV '' https://github.com/containers/crun.git
