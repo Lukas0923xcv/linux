@@ -35,6 +35,11 @@ Yocto normally downloads a prebuilt glibc for its host tools (uninative) and can
 use prebuilt objects from public sstate mirrors. Both are off. The first build
 takes longer in return.
 
+Go and Rust are the exception. Both compilers are written in their own language, so
+each needs an earlier version of itself. Yocto downloads these two as programs from
+go.dev and static.rust-lang.org, with checksums in the recipes, and builds the
+compilers that make the modules with them.
+
 ### Private keys stay out of the build container
 
 Bitbake runs the build scripts of about 200 upstream projects. That container
@@ -137,6 +142,14 @@ The hardening tests led to it. In 259.5, services could write to `/sys` in spite
 `ProtectKernelTunables=yes` and to `/run` in spite of `ProtectSystem=strict`.
 systemd left out the read-only flag for file systems that were mounted already. The
 tests now check both. `make release` has to move this pin as well.
+
+### Newest point release of Go
+
+Yocto 6.0.5 ships Go 1.26.10. The programs of the modules podman, docker and k3s are
+written in Go, and each has a copy of its standard library inside. 1.26.11 and 1.26.12
+closed 18 security holes, two of them in net/http (CVE-2026-97047, CVE-2026-97049).
+`go-version.inc` moves the compiler and the library to 1.26.12. Yocto's CVE check does
+not look into programs, so it would not have reported this.
 
 ### No initrd
 
@@ -261,13 +274,13 @@ Ctrl+Alt+Del does nothing.
 
 AppArmor profiles are text that `apparmor_parser` turns into the form the kernel
 takes. That happens in the build, so the image contains neither the compiler nor
-the text. Yocto's security layer has a recipe for AppArmor, but it always brings
+the text. The profiles of a module are compiled the same way. Yocto's security layer has a recipe for AppArmor, but it always brings
 the Python and Perl tools. `apparmor_4.0.3.bb` builds the library for systemd and
 the compiler for the build machine, nothing else.
 
 systemd loads the compiled profiles as its first step, before any other program
 runs. It looks for them under a checksum of what the kernel's AppArmor can do. The
-list of these features is in `files/apparmor-features`. When a new kernel can do
+list of these features is in `files/apparmor-common/features`. When a new kernel can do
 more, the checksum changes, no profile is found, and no confined service starts.
 `make apparmor-features` boots the new kernel in QEMU and updates the list. The
 tests notice when somebody forgets it.
@@ -304,7 +317,8 @@ as cores in Proxmox. As threads, it would lose half of them.
 The kernel normally starts `/sbin/modprobe` when a program asks for an unknown
 protocol, and a crash handler from a path that root can change. Both are common
 ways to turn a kernel bug into a root shell. Gneis builds the kernel with an empty
-helper path. A module that needs a driver names it in `modules-load.d`.
+helper path. A module names the drivers it needs in its file `kernel-modules`, and
+`gneis` loads them.
 
 ### The question for the passphrase
 
@@ -328,6 +342,112 @@ unit from systemd gives up after a few failures, `gneis-log` tries again for as
 long as it takes. The server certificate is checked against the public authorities
 and against those that the owner puts into `/etc/gneis/certificates`. The firewall
 lets this one program reach this one port.
+
+## Modules
+
+### One signed file per module
+
+A module is a disk image with a file system, its dm-verity hash tree and a signature
+of the root hash. `systemd-sysext` lays its content over `/usr`. The kernel checks
+the signature against the certificate that is built into it, the same one that it
+uses for kernel modules, and compares every block it reads with the hash tree. No
+other key counts: `systemd.allow_userspace_verity=no` is part of the signed command
+line, because systemd would also take certificates from `/etc` and `/run`.
+
+`systemd-sysext` accepts plain directories and images without a signature as well.
+So it runs with a policy that asks for a signature, `/var/lib/extensions` is covered
+by an empty read-only file system, and only images that `gneis` has checked are
+linked in `/run/extensions`. `gneis module add` reads the whole image once. At a
+start, the signature and the description are enough, since the kernel answers a
+changed block with a read error at any time.
+
+### One bad module does not stop the others
+
+`systemd-sysext` gives up on all images when one of them does not fit. `gneis` looks
+at each image before that, leaves out what is damaged, unsigned or made for another
+version, and says so above the login prompt.
+
+### Downloads run without rights
+
+`systemd-sysupdate` fetches modules as the user `gneis-fetch`, in a sandbox that can
+write to one directory. It accepts a file when its checksum is in a list that is
+signed with the update key. `gneis` then copies the file to a place where only root
+can write and checks the signature of the module itself. A bug in the code that
+talks to the server does not lead to root this way.
+
+`systemd-sysupdate` runs `gpg` to check the list. The image has `gpgv`, the small
+program that only checks signatures, and a script with the name `gpg` that calls it.
+
+### A module describes itself
+
+Its needs are plain files in `/usr/lib/gneis/modules/NAME`: kernel settings, kernel
+modules, firewall rules, AppArmor profiles and directories. `gneis module add` can
+therefore show them before anything is active, and `gneis module remove` can take
+back each of them. No module brings a script that runs as root at its installation.
+
+The unit `gneis-module@NAME` sets this up before the units of the module start.
+When it stops, they stop first.
+
+### Removing a module removes its data
+
+`PROMPT.md` asks for no leftovers. `gneis module remove` lists what it deletes,
+including the configuration of the module, and asks. `--keep-data` keeps all of it.
+
+### Ports have their own command
+
+A module declares the ports that are part of its purpose, and `gneis module add`
+shows them. Everything else needs `gneis port open`. The rules are settings in
+`gneis.conf`, so they survive a restart and can come from the host as well.
+
+### The list of all kernel modules is in the base
+
+`modprobe` finds a kernel module through an index that covers all of them. A module
+that brings a new index would replace the one of another module, so the base has the
+complete list and the files come with the module that needs them.
+
+## podman
+
+### Without a service
+
+There is no API socket. `podman` runs as root when the admin calls it or when
+systemd starts a container from a Quadlet file. Left out are the parts for remote
+clients, for containers of other users and for CNI.
+
+### Each container in its own user namespace
+
+`userns=auto` gives every container a range of 65536 user IDs that nothing else on
+the system uses. Root in a container is then nobody outside of it. This needs user
+namespaces, which the base switches off. `user.max_user_namespaces` is 1024 while
+podman is installed. The AppArmor profile of the containers and the sandboxes of all
+services still forbid to create one.
+
+### Newer versions than the layer has
+
+The layer meta-virtualization builds podman 5.8.3 and crun 1.26. Several ways out of a
+container were closed after that, for example CVE-2026-133553 in crun 1.32 and
+CVE-2026-111361 (images with a wrong signature) in podman 5.8.10. crun 1.26 also
+starts a container with its own user IDs without its AppArmor profile, and without
+a message: podman hides `/sys/kernel/security` from it, and crun takes that for a
+system without AppArmor. The test of the module found this. `podman_%.bbappend` and
+`crun_%.bbappend` build podman 5.8.11 and crun 1.32 with the recipes of the layer.
+
+### No image is trusted at first
+
+The policy of `containers/image` refuses every image until `podman image trust set`
+allows a name. Without this, one mistyped name would run the program of a stranger.
+`signedBy` and `sigstoreSigned` ask for a signature on top of that.
+
+### No macvlan, ipvlan and TUN
+
+Packets of a container on a macvlan or ipvlan network go past the firewall of the
+host, and TUN devices are for containers without root. The kernel has no modules for
+them.
+
+### cgroupfs in place of systemd
+
+crun can ask systemd to create a control group for each container, but only over
+D-Bus, which Gneis does not have. It writes to the cgroup file system itself. A
+container from a Quadlet file still runs inside of the control group of its service.
 
 ## Settings
 
