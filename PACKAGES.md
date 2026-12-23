@@ -9,43 +9,29 @@ tools. There is no package manager, no Python or Perl and no D-Bus daemon.
 
 ## Base system
 
-In `gneis-image-vm`.
+### Everywhere
+
+In `gneis-image-vm` for virtual machines, `gneis-image-metal` for physical machines and
+`gneis-image-installer`, the system on the USB stick.
 
 | Package | Why it is there |
 | --- | --- |
 | base-files | Directories, `/etc/profile`, `/etc/hosts` and the mount points |
 | busybox | Shell, login and the usual small programs in one binary |
-| ca-certificates | Public certificate authorities, to check the servers for logs, updates and modules |
-| e2fsprogs-e2fsck | Checks and repairs the file system of `/var` before it is mounted |
-| e2fsprogs-mke2fs | Makes the file system of `/var` at the first start |
 | glibc-binary-localedata-c | The C.UTF-8 locale, so that umlauts work on the console and over SSH |
 | gneis-base | The command `gneis`, settings, firewall and units of this system |
-| gnupg-gpgv | Checks the signature of what the update server offers |
-| kernel-base | List of all kernel modules, so that those in a module of Gneis are found |
-| kmod | Loads kernel modules when a device or a module of Gneis needs one |
+| kmod | Loads kernel modules when a device or a module of Gneis needs one. The stick has none, but systemd asks for the program |
 | libapparmor1 | Loads the AppArmor profiles, for systemd |
-| libassuan9 | gpgv is linked with it |
 | libblkid1 | Tells systemd what is on a partition |
 | libc6 | C library |
-| libcom-err2 | Error messages of the two e2fsprogs programs |
 | libcrypt2 | Checks the password hash at the console login |
 | libcrypto3 | Cryptography for systemd, libcurl and disk encryption |
 | libcryptsetup12 | Opens the encrypted `/var` and checks signed module images |
-| libcurl4 | HTTPS for updates and for sending the journal to a log server |
 | libdevmapper | Sets up the encrypted `/var` and verified images in the kernel |
-| libe2p2 | Names of file system features, for mke2fs |
-| libext2fs2 | The ext4 code that e2fsck and mke2fs share |
 | libfdisk1 | Partition table, for systemd-repart |
-| libgcrypt20 | Cryptography for gpgv |
-| libgpg-error0 | Error messages of libgcrypt, libassuan and gpgv |
-| libjansson4 | Rules in JSON for nft, the way podman passes them |
 | libjson-c5 | Reads the LUKS2 header, for libcryptsetup |
 | libkmod2 | Loads kernel modules, for systemd and udev |
-| liblzma5 | Decompresses downloads, for systemd-pull |
-| libmnl0 | Talks to the packet filter in the kernel, for libnftnl |
 | libmount1 | Mounts file systems, for systemd |
-| libnftnl11 | Rule format of the packet filter, for nftables |
-| libnpth0 | gpgv is linked with it |
 | libnss-systemd2 | Names for the accounts that systemd creates for a single service |
 | libseccomp | Limits the system calls of each service |
 | libssl3 | TLS, for libcurl and systemd-resolved |
@@ -55,28 +41,104 @@ In `gneis-image-vm`.
 | libtss2-tcti-device0 | Sends them to the TPM device of the kernel |
 | libudev1 | Waits for new devices, for libdevmapper |
 | libuuid1 | Partition IDs, for libcryptsetup and libfdisk |
-| libz1 | Decompresses downloads, for systemd-pull |
 | libzstd1 | Compresses the journal |
 | locale-base-c | Belongs to glibc-binary-localedata-c |
-| nftables | Loads the firewall |
-| openssh-keygen | Makes the host key on the first start of SSH |
-| openssh-sshd | SSH server, off until `gneis ssh enable` |
 | os-release | Name and version of the system |
 | systemd | Starts and supervises everything, keeps the journal |
-| systemd-container | systemd-pull, which fetches updates, and systemd-sysext, which adds modules |
-| systemd-crypt | Unlocks the encrypted `/var` |
 | systemd-extra-utils | systemd-repart, which creates and grows partitions |
-| systemd-journal-upload | Sends the journal to a log server, off without one |
-| systemd-networkd | Network addresses and routes |
 | systemd-udev-rules | Names and permissions of devices |
-| tzdata | Local time |
 | udev | Recognises devices |
 | util-linux-mount | `mount`, which systemd calls for every file system |
 | util-linux-umount | `umount`, for the same reason |
 
+### Installed systems
+
+In `gneis-image-vm` and `gneis-image-metal`.
+
+| Package | Why it is there |
+| --- | --- |
+| ca-certificates | Public certificate authorities, to check the servers for logs, updates and modules |
+| e2fsprogs-e2fsck | Checks and repairs the file system of `/var` before it is mounted |
+| e2fsprogs-mke2fs | Makes the file system of `/var` at the first start |
+| gnupg-gpgv | Checks the signature of what the update server offers |
+| libassuan9 | gpgv is linked with it |
+| libcom-err2 | Error messages of the two e2fsprogs programs |
+| libcurl4 | HTTPS for updates and for sending the journal to a log server |
+| libe2p2 | Names of file system features, for mke2fs |
+| libext2fs2 | The ext4 code that e2fsck and mke2fs share |
+| libgcrypt20 | Cryptography for gpgv |
+| libgpg-error0 | Error messages of libgcrypt, libassuan and gpgv |
+| libjansson4 | Rules in JSON for nft, the way podman passes them |
+| liblzma5 | Decompresses downloads, for systemd-pull |
+| libmnl0 | Talks to the packet filter in the kernel, for libnftnl |
+| libnftnl11 | Rule format of the packet filter, for nftables |
+| libnpth0 | gpgv is linked with it |
+| libz1 | Decompresses downloads, for systemd-pull |
+| nftables | Loads the firewall |
+| openssh-keygen | Makes the host key on the first start of SSH |
+| openssh-sshd | SSH server, off until `gneis ssh enable` |
+| systemd-container | systemd-pull, which fetches updates, and systemd-sysext, which adds modules |
+| systemd-crypt | Unlocks the encrypted `/var` |
+| systemd-journal-upload | Sends the journal to a log server, off without one |
+| systemd-networkd | Network addresses and routes |
+| tzdata | Local time |
+
+### Virtual machines
+
+In `gneis-image-vm`.
+
+| Package | Why it is there |
+| --- | --- |
+| kernel-base | List of all kernel modules, so that those in a module of Gneis are found |
+
+### Physical machines
+
+In `gneis-image-metal`. The drivers for disks and keyboards are a part of its kernel, and so
+is the microcode for processors. The README lists the network cards.
+
+| Package | Why it is there |
+| --- | --- |
+| kernel-metal-base | List of all kernel modules, so that those in a module of Gneis are found |
+| kernel-metal-module-atlantic | Network cards of Aquantia and Marvell |
+| kernel-metal-module-bnx2x | Network cards of Broadcom, BCM577xx and BCM578xx with 10 Gbit/s |
+| kernel-metal-module-bnxt-en | Network cards of Broadcom, BCM573xx and later |
+| kernel-metal-module-e1000e | Network cards of Intel with 1 Gbit/s, also those on boards |
+| kernel-metal-module-i2c-algo-bit | igb reads the type of a plugged transceiver with it |
+| kernel-metal-module-i40e | Network cards of Intel, X710 and its relatives |
+| kernel-metal-module-ice | Network cards of Intel, E810 and its relatives |
+| kernel-metal-module-igb | Network cards of Intel with 1 Gbit/s, for servers |
+| kernel-metal-module-igc | Network cards of Intel with 2.5 Gbit/s |
+| kernel-metal-module-ixgbe | Network cards of Intel with 10 Gbit/s |
+| kernel-metal-module-libeth | Code that ice shares with other drivers of Intel |
+| kernel-metal-module-libeth-xdp | The same, for sending packets |
+| kernel-metal-module-libie | Code that i40e and ice have in common |
+| kernel-metal-module-libie-adminq | The same, for commands to the card |
+| kernel-metal-module-libphy | Runs the chip between card and cable, for ixgbe, r8169 and tg3 |
+| kernel-metal-module-mdio | Asks this chip for its state, for bnx2x and ixgbe |
+| kernel-metal-module-mdio-bus | The connection to this chip, for libphy |
+| kernel-metal-module-mdio-devres | The same, for ixgbe and r8169 |
+| kernel-metal-module-mlx5-core | Network cards of Mellanox and NVIDIA |
+| kernel-metal-module-r8169 | Network cards of Realtek |
+| kernel-metal-module-realtek | The chip between card and cable, for r8169 |
+| kernel-metal-module-tg3 | Network cards of Broadcom with 1 Gbit/s |
+| kernel-metal-module-zlib-inflate | Unpacks the firmware of bnx2x |
+| linux-firmware | Firmware for the network cards above, only the files that their drivers ask for |
+
+### USB stick
+
+In `gneis-image-installer`.
+
+| Package | Why it is there |
+| --- | --- |
+| dosfstools | Makes the file system of the boot partition |
+| gneis-installer | Shows the disks and installs the system on one of them |
+| kernel-installer-base | Belongs to every kernel in Yocto. This one has no kernel modules |
+
 ## Modules
 
-What a module adds to the base system. Kernel modules are packages of their own.
+What a module adds to the base system. Kernel modules are packages of their own. An image
+has each of them twice, because the kernel for physical machines is another one:
+`kernel-metal-module-veth` next to `kernel-module-veth`. The tables name the first kind only.
 
 ### docker
 
