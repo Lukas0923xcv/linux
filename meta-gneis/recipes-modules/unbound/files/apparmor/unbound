@@ -1,0 +1,19 @@
+# Reads its configuration as root, opens the port and goes on as unbound.
+profile unbound flags=(attach_disconnected) {
+	include <gneis-base>
+	include <gneis-accounts>
+	/usr/sbin/unbound mr,
+	/usr/lib/gneis/modules/unbound/unbound.conf r,
+
+	capability net_bind_service,
+	capability setgid,
+	capability setuid,
+	network inet dgram,
+	network inet stream,
+	network inet6 dgram,
+	network inet6 stream,
+	network netlink raw,
+
+	/var/lib/gneis/config/unbound/{,**} r,
+	/var/lib/unbound/{,**} rwk,
+}

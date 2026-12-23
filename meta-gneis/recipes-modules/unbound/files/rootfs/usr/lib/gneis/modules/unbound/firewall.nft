@@ -1,0 +1,2 @@
+# The user unbound (201) may ask other DNS servers.
+add rule inet gneis clients meta skuid 201 meta l4proto { tcp, udp } th dport { 53, 853 } accept

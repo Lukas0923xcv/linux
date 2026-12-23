@@ -1,0 +1,45 @@
+[Unit]
+Description=DNS server
+Documentation=https://unbound.docs.nlnetlabs.nl/
+After=network.target
+Wants=nss-lookup.target
+Before=nss-lookup.target
+
+[Service]
+Type=exec
+ExecStart=/usr/sbin/unbound -d -p -c /usr/lib/gneis/modules/unbound/unbound.conf
+Restart=on-failure
+RestartSec=5
+
+# It starts as root to read its configuration, and gives up all rights after that.
+AppArmorProfile=unbound
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE CAP_SETGID CAP_SETUID
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+NoNewPrivileges=yes
+PrivateDevices=yes
+PrivateTmp=disconnected
+ProcSubset=pid
+ProtectClock=yes
+ProtectControlGroups=yes
+ProtectHome=yes
+ProtectHostname=yes
+ProtectKernelLogs=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+ProtectProc=invisible
+ProtectSystem=strict
+RestrictAddressFamilies=AF_INET AF_INET6 AF_NETLINK AF_UNIX
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+TemporaryFileSystem=/var/lib:ro
+BindReadOnlyPaths=/var/lib/gneis/config/unbound
+BindPaths=/var/lib/unbound
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

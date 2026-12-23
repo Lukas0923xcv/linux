@@ -1,0 +1,13 @@
+DNS server for your network (unbound)
+
+It asks the servers of the DNS root itself, checks the signatures (DNSSEC) and keeps
+the answers for a while. At first only this system can ask it, at 127.0.0.1. For
+others, put this into /etc/gneis/unbound/lan.conf, with your own addresses:
+
+  server:
+    interface: 192.168.1.10
+    access-control: 192.168.1.0/24 allow
+
+  systemctl restart unbound
+  gneis port open 53/udp --from 192.168.1.0/24
+  gneis port open 53/tcp --from 192.168.1.0/24
