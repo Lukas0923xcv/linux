@@ -1,0 +1,48 @@
+[Unit]
+Description=Take over the settings from the installer
+# Only once, at the first start of a physical machine. After that nobody can pass settings
+# to it through the boot partition, which is not encrypted.
+ConditionOSRelease=VARIANT_ID=metal
+ConditionPathExists=!/var/lib/gneis/installed
+DefaultDependencies=no
+RequiresMountsFor=/var/lib/gneis
+Before=gneis-settings.service sysinit.target
+Conflicts=shutdown.target
+Before=shutdown.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/gneis import
+StateDirectory=gneis
+StateDirectoryMode=0700
+UMask=0077
+
+AppArmorProfile=gneis-import
+CapabilityBoundingSet=CAP_SYS_ADMIN
+DeviceAllow=block-* rw
+DevicePolicy=closed
+IPAddressDeny=any
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+NoNewPrivileges=yes
+PrivateNetwork=yes
+PrivateTmp=disconnected
+ProtectClock=yes
+ProtectControlGroups=yes
+ProtectHome=yes
+ProtectHostname=yes
+ProtectKernelLogs=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+ProtectProc=invisible
+ProtectSystem=strict
+RestrictAddressFamilies=AF_UNIX
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service @mount
+SystemCallErrorNumber=EPERM
+
+[Install]
+WantedBy=sysinit.target

@@ -3,6 +3,7 @@
 enable getty@.service
 enable gneis-firewall.service
 enable gneis-health.service
+enable gneis-import.service
 enable gneis-log.service
 enable gneis-modules.service
 enable gneis-modules-start.service

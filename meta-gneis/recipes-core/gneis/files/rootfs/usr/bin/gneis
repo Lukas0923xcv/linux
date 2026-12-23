@@ -116,6 +116,27 @@ $problems"
 	fi
 }
 
+# The installer leaves the settings on the boot partition, because it cannot open the
+# encrypted one. Each step can be repeated if the power fails.
+import_installed_settings() {
+	local file=$ESP/gneis.conf
+	mount_boot
+	if [ -f "$file" ]; then
+		if [ ! -f "$CONF" ]; then
+			cat "$file" >"$CONF.new"
+			sync
+			mv "$CONF.new" "$CONF"
+			sync
+		fi
+		# They have a password hash, and this partition is not encrypted.
+		head -c "$(wc -c <"$file")" /dev/zero 1<>"$file"
+		sync
+		rm "$file"
+	fi
+	umount $ESP
+	echo >"$STATE/installed"
+}
+
 problem() { # shown above every login prompt until the next start, and logged
 	echo "$1" >>"$RUN/problems"
 	echo "$1" >&2
@@ -125,13 +146,15 @@ write_network() {
 	local name address server
 	name=$(get INTERFACE)
 	echo "[Match]"
-	if [ -n "$name" ]; then
-		echo "Name=$name"
-	else
-		# Physical Ethernet only, never the bridges and pairs of containers.
-		echo "Type=ether"
-		echo "Kind=!*"
-	fi
+	case $name in
+		'')
+			# Physical Ethernet only, never the bridges and pairs of containers.
+			echo "Type=ether"
+			echo "Kind=!*"
+			;;
+		*:*) echo "PermanentMACAddress=$name" ;;
+		*) echo "Name=$name" ;;
+	esac
 	echo "[Network]"
 	for server in $(get DNS); do echo "DNS=$server"; done
 	if [ -z "$(get ADDRESS)$(get ADDRESS6)" ]; then
@@ -537,6 +560,7 @@ case $command in
 			*) usage >&2 && exit 1 ;;
 		esac
 		;;
+	import) import_installed_settings ;; # by gneis-import.service
 	boot) # run by gneis-settings.service, before the network and the consoles
 		install -d -m 755 "$RUN"
 		if [ -f "$RUN/disk/recovery-key" ]; then

@@ -1,0 +1,15 @@
+# Moves the settings from the boot partition to the encrypted one.
+profile gneis-import flags=(attach_disconnected) {
+	include <gneis-base>
+	/usr/bin/{busybox,gneis} mrix,
+	/usr/bin/{mount,umount}.util-linux mrix,
+	/usr/lib/gneis/{,**} r,
+
+	capability sys_admin,
+	mount options=(rw, move) -> /efi/,
+	umount /efi/,
+
+	/efi/{,**} rw,
+	/sys/{,**} r,
+	/var/lib/gneis/{,**} rw,
+}
