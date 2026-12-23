@@ -3,7 +3,11 @@
 # already are never touched. Keep a copy of the directory in a safe place: without
 # it, no update can be made for the systems that are already installed.
 #
-#   scripts/keys
+#   scripts/keys            the keys, if there are none yet
+#   scripts/keys --next     a second set in the directory "next". From then on every
+#                           release is signed by both sets and accepts both.
+#   scripts/keys --switch   only the second set from now on. The old one goes to a
+#                           directory with the date. The README explains when.
 #
 # GNEIS_KEYS   directory of the keys (default: ~/.local/share/gneis/keys)
 #
@@ -14,10 +18,12 @@
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd)
+keys=${GNEIS_KEYS:-$HOME/.local/share/gneis/keys}
 
-generate() { # runs in a container without a network, as the owner of the keys
+generate() { # DIRECTORY, runs in a container without a network, as the owner of the keys
     umask 077
-    cd /keys
+    mkdir -p "$1"
+    cd "$1"
     [[ -f guid ]] || cat /proc/sys/kernel/random/uuid >guid
     GNUPGHOME=$(mktemp -d) # thrown away with the container
     export GNUPGHOME
@@ -61,11 +67,27 @@ generate() { # runs in a container without a network, as the owner of the keys
 
 case ${1:-} in
     --generate)
-        generate
+        generate "$2"
         ;;
     "")
-        "$root/scripts/container" keys scripts/keys --generate
-        echo "keys: ${GNEIS_KEYS:-$HOME/.local/share/gneis/keys}"
+        "$root/scripts/container" keys scripts/keys --generate /keys
+        echo "keys: $keys"
+        ;;
+    --next)
+        [[ -f $keys/update.key ]] || { echo "keys: there are no keys yet that could be replaced" >&2; exit 1; }
+        "$root/scripts/container" keys scripts/keys --generate /keys/next
+        echo "keys: $keys/next"
+        ;;
+    --switch)
+        [[ -f $keys/next/update.key ]] || { echo "keys: there is no second set, see scripts/keys --next" >&2; exit 1; }
+        old=$keys/old-$(date +%Y%m%d-%H%M%S)
+        mkdir -m 700 "$old"
+        for file in "$keys"/next/*; do
+            mv "$keys/${file##*/}" "$old/"
+            mv "$file" "$keys/"
+        done
+        rmdir "$keys/next"
+        echo "keys: the old set is in $old"
         ;;
     *)
         sed -n '2,/^set /{/^#/s/^# \{0,1\}//p}' "$0" >&2
