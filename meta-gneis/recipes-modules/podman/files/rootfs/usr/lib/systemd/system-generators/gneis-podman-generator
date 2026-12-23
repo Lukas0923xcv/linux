@@ -1,0 +1,12 @@
+#!/bin/sh
+# Lets podman's own generator (Quadlet) turn the files in /etc/containers/systemd into
+# services, and adds quadlet.conf to each of them.
+/usr/libexec/podman/quadlet "$@"
+result=$?
+for unit in "$1"/*.service; do
+	if grep -q '^SourcePath=.*/containers/systemd/' "$unit" 2>/dev/null; then
+		mkdir -p "$unit.d"
+		ln -sf /usr/lib/gneis/modules/podman/quadlet.conf "$unit.d/00-gneis.conf"
+	fi
+done
+exit $result

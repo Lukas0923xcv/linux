@@ -1,0 +1,22 @@
+#!/bin/sh
+# Stops the containers that were started by hand. The others have services, and those
+# have stopped by now. Then it takes back what podman keeps until the next start of the
+# system, because after "gneis module remove" nothing of it may be left.
+podman stop --all --time 30 >/dev/null
+# Each container leaves a conmon, which calls podman once more to clean up.
+for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
+	pgrep -x conmon >/dev/null || break
+	sleep 1
+done
+umount /var/lib/containers/storage/overlay 2>/dev/null
+nft delete table inet netavark 2>/dev/null
+for link in /sys/class/net/podman*; do
+	[ ! -e "$link" ] || ip link delete "${link##*/}"
+done
+find /sys/fs/cgroup/libpod_parent -depth -type d -exec rmdir {} + 2>/dev/null
+# podman mounts this directory onto itself.
+umount -l /run/netns 2>/dev/null
+rm -rf /run/containers /run/crun /run/libpod /run/lock/netavark.lock /run/netns \
+	/run/sysctl.d/10-netavark-*.conf /dev/shm/libpod_lock
+rmdir /run/sysctl.d 2>/dev/null
+exit 0

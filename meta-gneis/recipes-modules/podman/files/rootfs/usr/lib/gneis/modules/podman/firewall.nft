@@ -1,0 +1,10 @@
+# The bridges of podman are called podman0, podman1 and so on. netavark has a table of
+# its own for the addresses, and cannot open anything there that is not open here.
+
+# Containers find each other with the DNS server that podman starts on the bridge.
+add rule inet gneis services iifname "podman*" meta l4proto { tcp, udp } th dport 53 accept
+add rule inet gneis clients oifname "podman*" accept
+# A published port still needs "gneis port open ... --from".
+add rule inet gneis forwarded oifname "podman*" ct status dnat jump port_in_forwarded
+# From a container to the network: "gneis port open ... --to ... --containers".
+add rule inet gneis forwarded iifname "podman*" oifname != "podman*" jump port_out_forwarded

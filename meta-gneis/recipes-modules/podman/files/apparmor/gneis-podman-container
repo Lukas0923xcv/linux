@@ -1,0 +1,3 @@
+profile gneis-podman-container flags=(attach_disconnected, mediate_deleted) {
+	include <gneis-container>
+}

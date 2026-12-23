@@ -1,0 +1,16 @@
+# The DNS server that containers ask. netavark starts it as root.
+profile gneis-podman-dns /usr/libexec/podman/aardvark-dns flags=(attach_disconnected) {
+	include <gneis-base>
+	/usr/libexec/podman/aardvark-dns mr,
+
+	capability net_bind_service,
+	network inet dgram,
+	network inet stream,
+	network inet6 dgram,
+	network inet6 stream,
+
+	/run/containers/networks/aardvark-dns/{,**} rwk,
+	/run/systemd/resolve/{resolv.conf,stub-resolv.conf} r,
+	# How many threads make sense.
+	/sys/fs/cgroup/system.slice/{,*/}cpu.max r,
+}

@@ -1,0 +1,20 @@
+Containers, started by hand or by systemd (Quadlet)
+
+Each container gets a range of user IDs of its own, so root in a container is no
+special user outside of it. An AppArmor profile and a filter for system calls limit
+it further. There is no service that waits for commands.
+
+Nothing gets in or out until you allow it:
+
+  podman image trust set --type accept REGISTRY/NAME
+                               use images with this name
+  gneis port open 443/tcp --to any
+                               let this system download them
+  gneis port open 8080/tcp --from SUBNET
+                               reach a port that a container publishes
+  gneis port open 443/tcp --to any --containers
+                               let the containers connect to others
+
+What should start with the system goes into /etc/containers/systemd/NAME.container.
+
+Weaker than the base: the system forwards packets, and root may make user namespaces.

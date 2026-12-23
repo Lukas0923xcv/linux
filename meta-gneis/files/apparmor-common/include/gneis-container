@@ -1,0 +1,31 @@
+# What the programs in a container may do. podman and docker have the same rules and
+# would load them with apparmor_parser. What docker also denies are network protocols
+# that this kernel does not have. There is no rule for user namespaces, so a container
+# makes none.
+capability,
+file,
+mqueue,
+network,
+umount,
+unix,
+
+ptrace (read, readby, trace, tracedby) peer=@{profile_name},
+signal peer=@{profile_name},
+# The program that runs the container
+ptrace readby peer=unconfined,
+signal receive peer=unconfined,
+
+deny mount,
+deny /proc/* w,
+deny /proc/{[^1-9],[^1-9][^0-9],[^1-9s][^0-9y][^0-9s],[^1-9][^0-9][^0-9][^0-9]*}/** w,
+deny /proc/sys/[^k]** w,
+deny /proc/sys/kernel/{?,??,[^s][^h][^m]**} w,
+deny /proc/kcore rwklx,
+deny /proc/sysrq-trigger rwklx,
+deny /sys/[^f]*/** wklx,
+deny /sys/f[^s]*/** wklx,
+deny /sys/firmware/** rwklx,
+deny /sys/fs/[^c]*/** wklx,
+deny /sys/fs/c[^g]*/** wklx,
+deny /sys/fs/cg[^r]*/** wklx,
+deny /sys/kernel/security/** rwklx,

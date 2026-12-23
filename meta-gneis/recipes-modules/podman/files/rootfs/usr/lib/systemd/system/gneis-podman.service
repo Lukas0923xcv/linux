@@ -1,0 +1,32 @@
+[Unit]
+Description=Containers that were started by hand
+Documentation=man:podman(1)
+
+# Stopping has to reach the mounts of the containers, so nothing here may give the
+# service a file system view of its own.
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStop=/usr/libexec/gneis-podman-stop
+TimeoutStopSec=3min
+
+CapabilityBoundingSet=CAP_CHOWN CAP_DAC_OVERRIDE CAP_FOWNER CAP_KILL CAP_NET_ADMIN
+CapabilityBoundingSet=CAP_SETGID CAP_SETUID CAP_SYS_ADMIN
+DevicePolicy=closed
+IPAddressDeny=any
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+NoNewPrivileges=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictAddressFamilies=AF_NETLINK AF_UNIX
+RestrictNamespaces=net
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service @mount
+SystemCallErrorNumber=EPERM
+UMask=0077
+
+[Install]
+WantedBy=gneis-module@podman.service
