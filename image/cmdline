@@ -1,8 +1,8 @@
 # Kernel command line. It becomes part of the signed boot image, so nobody can
 # change it at boot. scripts/assemble adds the root partition.
 
-# Both consoles of a Proxmox VM. Prompts and messages go to the last one as well.
-console=ttyS0
+# The serial console and the screen. Prompts and messages go to the last one as well.
+console=ttyS0,115200
 console=tty0
 quiet
 

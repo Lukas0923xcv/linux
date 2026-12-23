@@ -57,4 +57,6 @@ do_install() {
 }
 
 FILES:${PN} = "${prefix} ${sysconfdir}"
-RDEPENDS:${PN} = "busybox gnupg-gpgv nftables openssh-keygen systemd"
+# What only an installed system needs is in gneis-image.inc, because the installer has this
+# package too: gnupg-gpgv, nftables and openssh-keygen.
+RDEPENDS:${PN} = "busybox systemd"

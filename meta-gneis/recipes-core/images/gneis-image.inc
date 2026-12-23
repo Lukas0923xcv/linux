@@ -1,7 +1,12 @@
-# Shared by both profiles. PACKAGES.md says why each package is here.
+# Shared by all profiles. PACKAGES.md says why each package is here.
 LICENSE = "CLOSED"
 
 inherit image
+
+# Each profile has a kernel of its own: "kernel" for vm, "kernel-metal" and so on.
+GNEIS_KERNEL = "${@'' if d.getVar('GNEIS_PROFILE') == 'vm' else '-' + d.getVar('GNEIS_PROFILE')}"
+KERNELDEPMODDEPEND = "linux-gneis${GNEIS_KERNEL}:do_packagedata"
+KERNEL_DEPLOY_DEPEND = "linux-gneis${GNEIS_KERNEL}:do_deploy"
 
 IMAGE_INSTALL = "\
     base-files \
@@ -11,7 +16,8 @@ IMAGE_INSTALL = "\
     e2fsprogs-e2fsck \
     e2fsprogs-mke2fs \
     gneis-base \
-    kernel-base \
+    gnupg-gpgv \
+    kernel${GNEIS_KERNEL}-base \
     libnss-systemd \
     nftables \
     openssh-keygen \

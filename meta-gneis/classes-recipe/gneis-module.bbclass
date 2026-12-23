@@ -36,8 +36,10 @@ python () {
     if os.path.exists(path):
         with open(path) as f:
             names = [line.partition('#')[0].strip() for line in f]
-        d.appendVar('RDEPENDS:' + d.getVar('PN'),
-                    ''.join(' kernel-module-' + name.lower().replace('_', '-') for name in names if name))
+        # The same image works on virtual and on physical machines.
+        for name in filter(None, names):
+            name = name.lower().replace('_', '-')
+            d.appendVar('RDEPENDS:' + d.getVar('PN'), f' kernel-module-{name} kernel-metal-module-{name}')
 }
 
 do_configure[noexec] = "1"

@@ -7,6 +7,8 @@ distro: gneis
 machine: gneis-x86-64
 target:
   - gneis-image-vm
+  - gneis-image-metal
+  - gneis-image-installer
   - gneis-modules
   - gneis-tools-native
 
