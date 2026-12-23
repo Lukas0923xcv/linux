@@ -81,9 +81,11 @@ once the root file system is complete.
 ### One machine, two profiles
 
 `vm` and `metal` are image recipes for the same machine `gneis-x86-64`. They
-share the userland and the signed module images. `metal` gets its own kernel
-build with the drivers for real hardware, so that `vm` contains no driver it
-cannot use.
+share the userland and the signed module images. Each has a kernel of its own, from one
+common configuration and the drivers for its hardware, so that `vm` contains no driver it
+cannot use. The installer has a third one, because only it may read USB sticks. An
+image of a module has the kernel modules of both profiles. No module needs more than
+nine, so two copies of them are smaller than two sets of images.
 
 ### CPU baseline x86-64-v2
 
@@ -228,8 +230,10 @@ not in the image.
 
 With Secure Boot off, neither the disk nor a new passphrase would be protected,
 because any program could take the place of Gneis. The system says so and
-restarts. A VM without Secure Boot keys installs those of Gneis at its first
-start. On physical hardware this only happens when it is chosen in the boot menu.
+restarts, and the installer does the same before it touches a disk. A VM without Secure
+Boot keys installs those of Gneis at its first start. On physical hardware this only
+happens when it is chosen in the boot menu, because new keys can make a machine unusable
+whose cards need firmware that Microsoft signed.
 
 ### Without a TPM
 
@@ -514,6 +518,71 @@ do not end up in the image.
 as a record in `/usr/lib/userdb`, which nss-systemd reads without any service. So the
 account is there exactly as long as the module. The IDs are fixed, since the files in
 `/var` keep them.
+
+## Physical machines
+
+### The installer is an image like the others
+
+It has the same chain as the system: a signed boot image, a verified root file system, no
+initrd. The files for the disk lie in that root file system. The kernel checks them while
+the installer reads them, so the installer needs no signature check of its own. It has no
+network, no login and no shell, and it stores nothing.
+
+### `gneis.conf` waits on the boot partition
+
+The settings belong on the encrypted `/var`. That one is made at the first start of the
+new system, because the TPM binds the key to the state of the machine at that moment. The
+installer cannot do it from the stick. It puts the file on the boot partition of the
+disk, and the first start moves it to `/var` and overwrites the original. From then on, a
+file with this name on the boot partition is ignored.
+
+### The settings are on a partition of their own
+
+Windows and most Linux desktops hide a boot partition. The stick therefore has a fourth
+partition with the type of an ordinary data partition, which holds nothing but
+`gneis.conf`.
+
+### A disk is chosen by its serial number
+
+A disk without a serial number, or with the same one as another disk, cannot be chosen.
+The same goes for every disk while another one has Gneis already: the partitions of one
+version have the same IDs everywhere, and the machine could start from the wrong disk.
+
+### Microcode is built into the kernel
+
+The usual way needs an initrd, and Gneis has none. The kernel for physical machines
+contains the microcode for all processors of Intel and AMD that the two companies publish,
+19.6 MB in all. The boot partition of a physical machine is 300 MB because of that, and
+because FAT32 needs at least 256 MB on a disk with sectors of 4096 bytes.
+
+### Firmware only for the drivers that are there
+
+`scripts/check-image` reads from each driver which files it asks for, and compares them
+with those in the image. For `bnx2x` the newest set is enough, the older one is for the
+case that the new one is missing.
+
+### Own recipes for firmware and microcode
+
+Yocto 6.0.5 has the firmware from 10.04.2026. The layer for Intel took over the last four
+releases of microcode 40 to 77 days late. New microcode closes security holes, so both
+come from their makers here, and `make release` moves them to the newest version.
+
+### No drivers for USB disks, RAID and SAS
+
+The installed system uses USB for the keyboard only. So a stick that somebody plugs in is
+never read. Controllers with RAID or SAS have large drivers and firmware of their own.
+Servers with such a controller need another disk for Gneis, or the controller in the
+mode where it works as plain AHCI.
+
+### A network card can be named by its address
+
+The name of a card depends on its slot, and nobody knows it before the first start. So
+`INTERFACE` also takes a MAC address, which is on the card or in the firmware.
+
+### Broadcom cards from 2009 to 2011
+
+`tg3` needs a second driver for the families BCM5785 and BCM57780. They were built into
+machines without Secure Boot, where Gneis does not run, so the second driver is missing.
 
 ## podman
 
