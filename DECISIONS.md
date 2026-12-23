@@ -310,8 +310,9 @@ sshd that talks to a client before the login, has a profile.
 `systemd-analyze security` rates a sandbox from 0 (closed) to 10 (open) and calls
 everything up to 5 good enough. The build stops when a service is above 4.5. Three
 services are exempt because they start the shell of the admin: both login prompts
-and `sshd@`. The units of systemd itself get a stricter sandbox through files in
-their `.d` directories.
+and `sshd@`. `docker.service` and `k3s.service` have a limit of 6.0, because containers
+inherit what the service may not do. The units of systemd itself get a stricter sandbox
+through files in their `.d` directories.
 
 ### No program starts from a writable place
 
@@ -501,10 +502,18 @@ count. Yocto normally takes this list from debug information, which Gneis does n
 
 `scripts/update-pins` stays on the same long-term branches: Yocto 6.0, Linux 6.18, systemd
 259 and AppArmor 4.0. A new branch is a decision for a person, with a look at what changed.
-curl has no such branch and moves to every new release of curl 8, whose interface stays the
-same.
+curl and unbound have no such branch and move to every new release of curl 8 and unbound 1.
+nginx moves to the newest stable release, because a stable series ends when the next one
+comes.
 The build container and the tools for the checks keep their versions as well, because they
 do not end up in the image.
+
+### Accounts of a module are in its image
+
+`/etc/passwd` belongs to the base and cannot be changed. A module brings its account
+as a record in `/usr/lib/userdb`, which nss-systemd reads without any service. So the
+account is there exactly as long as the module. The IDs are fixed, since the files in
+`/var` keep them.
 
 ## podman
 
@@ -549,6 +558,170 @@ them.
 crun can ask systemd to create a control group for each container, but only over
 D-Bus, which Gneis does not have. It writes to the cgroup file system itself. A
 container from a Quadlet file still runs inside of the control group of its service.
+
+## docker
+
+### Newer versions than the layer has
+
+meta-virtualization builds docker 29.3 and containerd 2.2. Docker only repairs its
+newest release, and the 2.2 series of containerd ended on 06.11.2026. Gneis builds
+docker 29.10.2, containerd 2.3.9 (supported until April 2028) and runc 1.5.4, with
+build steps of its own, because the patches of the layer do not fit these versions.
+
+### User IDs of their own for all containers
+
+`--userns-remap` maps root in every container to a user that does not exist on the
+system. Docker has one range for all of them. It cannot give each container its own,
+as podman does.
+
+### nftables, and no program for published ports
+
+With `--firewall-backend=nftables` docker writes tables of its own, next to the one of
+Gneis. A packet has to pass both, so a published port stays closed until the firewall
+of Gneis opens it. This saves iptables. `docker-proxy` is left out, so a published
+port is not reachable over 127.0.0.1 of the system itself.
+
+### Packets between containers pass the firewall
+
+Without `docker-proxy`, docker only starts if the kernel shows the firewall what two
+containers on the same bridge send each other (`br_netfilter`). A rule of the module lets
+a packet through if its receiver is in the network that it came from. A broadcast has no
+such receiver and is dropped.
+
+### The daemon sees only its own data
+
+The unit hides the socket of systemd, `/etc/gneis` and all of `/var` except
+`/var/lib/docker` and `/etc/gneis/docker`. A volume like `-v /var/lib/nginx:/data` does
+not work, which is the price for a daemon that cannot give away the keys of the system.
+
+### No program starts from a volume
+
+`/var` is mounted `noexec`, and podman keeps that for the volumes of a container. runc,
+which docker and k3s use, clears it as soon as a volume has any option, even `ro`. A patch
+of a few lines keeps it. Somebody who breaks into a container with a read-only image then
+has no place for a program of their own. Images that count on starting a program from a
+volume do not work.
+
+### Left out
+
+BuildKit (`docker buildx`) and `docker compose`. Both are separate programs, and
+building images is not the work of this server. Docker also refuses its swarm mode with
+nftables.
+
+## k3s
+
+### Version 1.37 in place of 1.35
+
+The recipe of meta-virtualization is for k3s 1.35, which gets its last fixes in February
+2027. It also builds the usual k3s: one file that unpacks its programs into `/var` at the
+first start, where nothing may run here. Gneis builds the program inside of that file and
+the network plugins from source, and takes `runc` and the shim of containerd from the
+recipes of docker. That leaves out iptables, ipset, BusyBox and the other tools that k3s
+brings along.
+
+### nftables only
+
+k3s 1.37 uses iptables for flannel and for network policies, and leaves out the policies
+without an error if ipset is missing. Both libraries can use nftables, so a patch of a few
+lines calls that half of them. `kube-proxy` and the plugin for host ports have an option.
+As with docker, what these tables accept still has to pass the firewall of Gneis.
+
+### User namespaces without tracing
+
+For a pod with `hostUsers: false`, containerd and runc need a process that holds a new
+user namespace for a moment. They start one in tracing mode, and Gneis refuses tracing to
+everybody (`kernel.yama.ptrace_scope=3`), so that nobody can read the memory of a running
+program. A patch for each of them starts `sleep` in place of that. The one for containerd
+is in k3s, which has it as a library, and in the program that looks after a container.
+
+### One machine
+
+The module is a server that runs its pods itself. So flannel needs no tunnel (`host-gw`),
+and no port for other machines is there. The load balancer of k3s would open ports on the
+system for every service that asks, Traefik would answer on 80 and 443, and the Helm
+controller installs what an object in the cluster names, with all rights. All three are
+left out.
+
+### Pods are restricted unless a namespace says otherwise
+
+By default Kubernetes lets every pod be root and take over the machine. Here the pod
+security admission enforces `restricted` everywhere but in `kube-system`, where the parts
+of k3s run. The owner can weaken one namespace with a label, and that is visible in the
+cluster.
+
+### The first process of a pod is confined as well
+
+Each pod has a small program that only holds its namespaces. containerd gives AppArmor
+profiles to the containers and none to this one. A patch closes that gap, so nothing
+that comes from an image runs without a profile unless the owner allows it.
+
+### Images are downloaded, and named by checksum
+
+The four images that k3s starts itself, and the one that holds a pod together, are built by
+the project. In a signed module they would add 66 MB of programs that nobody here built,
+and building all five from source would mean five more projects to follow. So the cluster
+downloads them, as it does with every other image. The manifests name them by the
+checksums from the official archive of the release, whose own checksum is in the recipe.
+
+### The timeouts of connections stay
+
+`kube-proxy` normally changes the size and the timeouts of the connection table. These
+settings would stay after the module is gone, and the values of the kernel are enough
+for one machine.
+
+### User IDs of pods
+
+A pod with `hostUsers: false` gets IDs from 65536 on, chosen by the kubelet. With more
+than seven such pods they reach the range that podman uses. If both modules are installed,
+a pod and a container of podman can therefore have the same IDs.
+
+## nginx, PostgreSQL, unbound and WireGuard
+
+### Newer versions than the layers have
+
+Yocto's layers have unbound 1.24.2, nginx 1.28.3 and PostgreSQL 17.11, with patches for
+single holes. The CVE check of 23.12.2026 still found 25 open ones in unbound, 7 in nginx
+and 9 in PostgreSQL. The two worst are in DNS over QUIC of unbound, which is not built.
+Others are in parts that are used: the check of DNSSEC signatures, TLS, and code that any
+user of a database can reach. unbound 1.26.3, nginx 1.30.9 and PostgreSQL 17.12 close all
+of them, so the modules have these. PostgreSQL stays on 17, because data of another major
+version has to be converted first.
+
+The public records of 19 holes in nginx call every later version affected, also those with
+the fix. For nginx, the check therefore goes by its change log, which names the version that
+fixed each hole.
+
+### nginx and unbound start as root
+
+Their first process reads the configuration and the keys, which belong to root and
+are closed to everyone else, and opens the ports. The processes that talk to the
+network then run as `nginx` or `unbound` without any rights. The other way would be
+to start without root and to copy the files with `LoadCredential=`. Then the private
+key of a web server is readable for the processes that parse requests, and a reload
+does not see new files. The first process has three capabilities, sees only the
+directories of its module in `/var/lib`, and its AppArmor profile allows nothing else.
+
+### PostgreSQL starts no other program
+
+`COPY ... TO PROGRAM` and `archive_command` run a shell command on behalf of a
+database role. The AppArmor profile forbids both, so an account of the database never
+becomes one of the system. For backups there are `pg_dump` and `pg_basebackup`.
+
+`initdb` needs a shell. It runs once, in a unit with a profile of its own. That unit
+also refuses to start next to data of another major version, because an empty
+database would look as if everything were gone.
+
+### unbound listens only on this system at first
+
+An open DNS server is used for attacks on others within days. Its port is therefore
+not part of the module, and `gneis port open` asks for whom it is.
+
+### WireGuard ends at this system
+
+A tunnel is a way to this system, for example for SSH. Passing packets on to a
+network behind it needs `ip_forward` and rules for addresses that only the owner
+knows. The module leaves that to a router. `systemd-networkd` makes the tunnels, so
+`wg-quick` and the shell that it needs are not there.
 
 ## Settings
 
