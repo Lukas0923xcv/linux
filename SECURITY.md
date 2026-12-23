@@ -126,13 +126,16 @@ with `systemd-analyze security`. It stops when something is worse than this list
 ### Services
 
 The limit is 4.5 on a scale where 10 is open. `getty@`, `serial-getty@` and
-`sshd@` are not rated, because they start the shell of the admin.
+`sshd@` are not rated, because they start the shell of the admin. `docker.service` and
+`k3s.service` have a limit of 6.0, see the modules docker and k3s below.
 
 ### Programs
 
 Every program is built with protection of its control flow (Intel CET), except
 those in Go and Rust, whose compilers cannot do it: `podman`, `quadlet`, `netavark`
-and `aardvark-dns`. Both languages check the borders of memory themselves.
+and `aardvark-dns`, `docker`, `dockerd`, `containerd`, `containerd-shim-runc-v2`, `runc`,
+`k3s` and its network plugins `cni`. Both languages check the borders of memory
+themselves.
 
 ### systemd
 
@@ -144,6 +147,11 @@ or `/dev/shm`.
 
 A module can only bring files that are signed with the module key. What it changes
 about the base ends when it is removed, and `gneis module add` shows it before that.
+
+The modules nginx, postgresql, unbound and wireguard change no setting of the base.
+nginx opens ports 80 and 443 and wireguard UDP port 51820 for everyone. postgresql and
+unbound are closed until you open them. Whoever has the password of a database can do
+in it what its role allows, so give an application a role of its own.
 
 ### podman
 
@@ -164,3 +172,51 @@ A few more things are different from the base:
   defaults only protect those who use them.
 - Containers in the same network of podman reach each other. The firewall is only
   between them and everything else.
+
+### docker
+
+The settings are the same as for podman, for the same reasons. Other than podman,
+docker has a service that always runs:
+
+- `dockerd` runs as root and takes commands over `/run/docker.sock`. Whoever can
+  write to this socket is as good as root. Only root can, so do not pass it into a
+  container.
+- `docker.service` has a wider sandbox than all other services, with an exposure of up
+  to 6.0. Containers inherit what it may not do, and they need a fresh `/proc`,
+  namespaces and programs that change the user. It cannot load kernel modules, change
+  the clock, open a disk or the TPM, ask systemd for anything, or see the settings and
+  data of the rest of the system. That also holds for a container with `--privileged`.
+- AppArmor does not confine `dockerd`, `containerd` and `runc`: a confined daemon could
+  not start containers with `no-new-privileges` under a profile of their own. The
+  containers have the profile `docker-default`, with the same rules as those of podman.
+- All containers have the same range of 65536 user IDs. A program that gets out of one
+  container is nobody on the system, and could still read the files of the others.
+- Docker starts every image that somebody names. There is no list as for podman.
+
+### k3s
+
+| Setting | Reason | What is left |
+|---|---|---|
+| `net.ipv4.ip_forward=1`, `net.ipv6.conf.all.forwarding=1` | Packets have to pass between the network and the pods | The firewall drops everything between them that no rule allows |
+| `user.max_user_namespaces=1024` | A pod with `hostUsers: false` gets user IDs of its own | As for podman |
+| `vm.overcommit_memory=1` | The kubelet does not start with another value | The kernel gives out more memory than there is, also for a request that makes no sense. Pods should have limits, and a process that goes over its limit is killed |
+
+- `k3s` runs as root and answers on port 6443. Only pods reach this port until you open
+  it, and it wants a certificate or a token. Whoever has `/etc/rancher/k3s/k3s.yaml`, or
+  may start a pod in `kube-system` or in a namespace with the label `privileged`, has the
+  rights of the service.
+- `k3s.service` has a wider sandbox than other services, like docker, with an exposure of
+  up to 6.0. Pods inherit what it may not do. It cannot load kernel modules, change the
+  clock, open a disk or the TPM, ask systemd for anything, or see the settings and data
+  of the rest of the system.
+- AppArmor does not confine `k3s` and `runc`, for the same reason as with docker. The pods
+  have a profile with the same rules as podman, and a filter for system calls. Programs
+  start from their image and from volumes in memory, not from other volumes.
+- The rules `restricted` hold in every namespace except `kube-system`. They forbid root in
+  a container. User IDs of their own are a wish of each pod: without `hostUsers: false`,
+  user 1000 in a container is user 1000 of the system, who owns nothing here.
+- Kubernetes starts every image that somebody with access names. The images that k3s
+  itself starts are fixed by their checksums.
+- Until a NetworkPolicy says something else, all pods reach each other and the API.
+- Secrets are encrypted in the database. The key lies next to it, so this only protects
+  a copy of the database alone.

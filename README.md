@@ -182,7 +182,13 @@ block when it is read, like in the base.
 
 | Module | What it is |
 |---|---|
+| `docker` | Containers for software that needs docker itself |
+| `k3s` | Kubernetes on this one machine |
+| `nginx` | Web server and reverse proxy |
 | `podman` | Containers, started by hand or by systemd (Quadlet) |
+| `postgresql` | Database server |
+| `unbound` | DNS server for your network |
+| `wireguard` | Encrypted tunnels to other machines |
 
 ```
 gneis module                    list them
@@ -245,6 +251,290 @@ Each container has user IDs of its own, and they can change at every start. That
 why volumes need the option `idmap`: the files keep the IDs from inside the
 container. No program can start from a volume, and a container cannot create user
 namespaces, mount file systems or load programs into the kernel (eBPF).
+
+### docker
+
+For software that needs the docker command or its socket. Otherwise take podman: it
+has no service that runs all the time with the rights of root, and it only starts
+images that you allowed. Docker has no such list, so name the registry and the tag
+exactly. This downloads an image and starts it, now and with the system:
+
+```bash
+gneis port open 443/tcp --to any
+```
+
+```bash
+docker network create web
+```
+
+```bash
+docker run -d --name web --network web --restart unless-stopped -p 8080:80 docker.io/library/nginx:stable
+```
+
+As with podman, a published port is closed until you open it with `gneis port open
+8080/tcp --from SUBNET`, and a container that has to connect to others needs a rule
+with `--containers`. Use networks of your own, like `web` above. Containers in them
+find each other by name, and the system answers their questions about other names. On
+the network `bridge`, which docker takes without `--network`, each container asks the
+DNS server itself and needs `gneis port open 53/udp --to DNS-SERVER --containers`.
+Containers in different networks do not reach each other, and broadcasts pass in none.
+
+Data belongs into volumes (`-v pages:/usr/share/nginx/html`), and no program starts from
+there. Of the system, docker only sees `/etc/gneis/docker`. Put files for containers there
+and pass them on with `-v /etc/gneis/docker/nginx.conf:/etc/nginx/nginx.conf:ro`. Root in a
+container is nobody outside of it, so such a file has to be readable for everyone
+(`chmod 644`).
+
+Settings go into `/etc/gneis/docker/daemon.json`. An option that `systemctl cat
+docker` shows cannot be in that file as well. `docker compose` and `docker build` with
+BuildKit are not there: build images on another machine.
+
+`--userns=host` gives a container the user IDs of the system. It also asks for the right
+to make device files, which the service itself does not have, so such a container needs
+`--cap-drop all` and `--cap-add` for each right that it uses.
+
+### k3s
+
+Kubernetes in one program, on this one machine. It needs at least 2 GB of memory. At
+first it downloads the images for DNS, storage and metrics from Docker Hub, so allow that
+before you install the module:
+
+```bash
+gneis port open 443/tcp --to any
+```
+
+```bash
+gneis module add k3s
+```
+
+```bash
+kubectl get pods --all-namespaces
+```
+
+`kubectl` works for root on the machine. To use it on another computer, open the port
+for that computer, copy `/etc/rancher/k3s/k3s.yaml` there and put the address of the
+machine into it. Whoever has this file can do everything in the cluster.
+
+```bash
+gneis port open 6443/tcp --from 192.168.1.10/32
+```
+
+Pods have to follow the `restricted` rules of Kubernetes, so each one says that it needs
+no root and no rights:
+
+```
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: web
+spec:
+  selector:
+    matchLabels: {app: web}
+  template:
+    metadata:
+      labels: {app: web}
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: web
+          image: docker.io/nginxinc/nginx-unprivileged:stable
+          ports: [{containerPort: 8080}]
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: {drop: [ALL]}
+```
+
+Software that cannot do without gets a namespace of its own with a label. `baseline`
+allows root inside of the container, `privileged` allows everything:
+
+```bash
+kubectl label namespace NAME pod-security.kubernetes.io/enforce=baseline
+```
+
+A service of the type `NodePort` and a `hostPort` are closed until you open them with
+`gneis port open 30080/tcp --from SUBNET`. Pods reach each other and find services by
+name. To connect to anything else they need a rule with `--containers`, and for names
+outside of the cluster `gneis port open 53/udp --to DNS-SERVER --containers`.
+
+A PersistentVolumeClaim becomes a directory in `/var/lib/rancher/k3s/storage`. No program
+starts from a volume. If one container leaves a program there for another, as some Helm
+charts do, the volume has to be an `emptyDir` with `medium: Memory`.
+
+Load balancers, Ingress and Helm charts as objects are not part of the module. Settings go
+into `/etc/rancher/k3s/config.yaml`, except for the options that `systemctl cat k3s` shows,
+and `/etc/rancher/k3s/registries.yaml` is for registries with a password.
+
+### nginx
+
+nginx starts without a site. Put each one into a file `/etc/gneis/nginx/NAME.conf`,
+here with its certificate next to it:
+
+```
+server {
+    listen 80;
+    return 301 https://$host$request_uri;
+}
+server {
+    listen 443 ssl;
+    server_name www.example.net;
+    ssl_certificate /etc/gneis/nginx/www.crt;
+    ssl_certificate_key /etc/gneis/nginx/www.key;
+    root /var/lib/nginx/www;
+}
+```
+
+Files that you make are only readable for root. The certificate and its key can stay
+like that. The pages are read without rights, so they need this:
+
+```bash
+chmod -R a+rX /var/lib/nginx
+```
+
+```bash
+systemctl reload nginx
+```
+
+`reload` keeps the old configuration if there is a mistake in the new one, and
+`journalctl -u nginx` shows where. Ports 80 and 443 are open to everyone while the
+module is installed. To pass requests on to another machine with `proxy_pass`, open
+the way there with `gneis port open 8080/tcp --to 192.168.1.20/32`.
+
+### PostgreSQL
+
+root on this system is the administrator and needs no password:
+
+```bash
+psql -U postgres
+```
+
+There you make an account and a database for an application:
+
+```
+create role shop login;
+\password shop
+create database shop owner shop;
+```
+
+At first only programs on this system can connect. For another machine, put this into
+`/etc/gneis/postgresql/network.conf`:
+
+```
+listen_addresses = '*'
+ssl = on
+```
+
+and this into `/etc/gneis/postgresql/access`, which has the format of `pg_hba.conf`:
+
+```
+hostssl  shop  shop  192.168.1.0/24  scram-sha-256
+```
+
+The certificate and its key belong next to them as `server.crt` and `server.key`.
+
+```bash
+systemctl restart postgresql
+```
+
+```bash
+gneis port open 5432/tcp --from 192.168.1.0/24
+```
+
+A copy of the files in `/var/lib/postgresql` is no backup while the server runs. Run
+this on another machine:
+
+```bash
+ssh root@SERVER pg_dumpall -U postgres >backup.sql
+```
+
+A new major version of PostgreSQL cannot read the files of the one before. If an
+update brings one, the server does not start, and the system goes back to the old
+version by itself. Then move your data:
+
+1. `pg_dumpall -U postgres >/var/lib/all.sql`
+2. `systemctl stop postgresql` and `mv /var/lib/postgresql/17 /var/lib/postgresql-17`,
+   with the number of the old version
+3. `gneis update retry` and `systemctl reboot`
+4. `psql -U postgres -f /var/lib/all.sql`
+
+Delete `/var/lib/postgresql-17` and `/var/lib/all.sql` when everything is there.
+
+### unbound
+
+unbound asks the servers of the DNS root itself, checks the signatures (DNSSEC) and
+keeps the answers for a while. For other machines, put this into
+`/etc/gneis/unbound/lan.conf`, with your own addresses:
+
+```
+server:
+  interface: 192.168.1.10
+  access-control: 192.168.1.0/24 allow
+```
+
+```bash
+systemctl restart unbound
+```
+
+```bash
+gneis port open 53/udp --from 192.168.1.0/24
+```
+
+```bash
+gneis port open 53/tcp --from 192.168.1.0/24
+```
+
+With `DNS=127.0.0.1` in `gneis.conf`, this system uses it as well.
+
+### WireGuard
+
+This makes a key for this system and shows its public part, for the other side:
+
+```bash
+wg genkey | tee /etc/gneis/wireguard/key | wg pubkey
+```
+
+Describe the tunnel in `/etc/gneis/wireguard/wg0.netdev`, with the content of the
+file `key` and the public key of the other side:
+
+```
+[NetDev]
+Name=wg0
+Kind=wireguard
+
+[WireGuard]
+PrivateKey=[the content of the file key]
+ListenPort=51820
+
+[WireGuardPeer]
+PublicKey=[the public key of the other side]
+AllowedIPs=10.9.0.2/32
+```
+
+and its address in `/etc/gneis/wireguard/wg0.network`:
+
+```
+[Match]
+Name=wg0
+
+[Network]
+Address=10.9.0.1/24
+```
+
+```bash
+systemctl reload gneis-wireguard
+```
+
+UDP port 51820 is open to everyone while the module is installed, and WireGuard does
+not answer to a key that it does not know. What comes through the tunnel meets the
+same firewall as everything else. This opens SSH for it, next to the network from
+before:
+
+```bash
+gneis ssh enable --from '192.168.1.0/24 10.9.0.0/24'
+```
+
+The tunnels end at this system. It does not pass packets on to other machines.
 
 ### Make your own module
 
