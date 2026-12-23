@@ -2,7 +2,7 @@
 """Turns the output of the Yocto build into a signed, bootable disk image and signed modules.
 
 usage: assemble --profile vm --input DIR --output DIR --keys DIR [--tools DIR]
-                [--test-version VERSION]
+                [--test-version VERSION [--test-failure SERVICE]]
 
 The input directory is the one Yocto puts its images in. This step is separate
 from the build because it is the one that signs, and the build must never see a
@@ -16,8 +16,9 @@ signature that fits the certificate in the kernel.
 The directory "server" in the output is for the update server, as it is. It keeps
 the files of earlier versions, so that a system can still add a module that fits.
 
-The tests need a second version to update to. --test-version makes one that only
-differs in its number.
+The tests need other versions to update to. --test-version makes the files for the
+server with another number and nothing else changed. --test-failure is for a version
+that does not work: this service fails in it.
 """
 import argparse
 import glob
@@ -71,6 +72,24 @@ def change_version(source, target, old, new):
     return target
 
 
+def add_files(source, target, files, date):
+    """Copies a tar file and adds files to it: a dictionary from path to content."""
+    shutil.copyfile(source, target)
+    with tarfile.open(target, 'a') as out:
+        there = {name.removeprefix('./') for name in out.getnames()}
+        for path, content in files.items():
+            directory = os.path.dirname(path)
+            if directory not in there:
+                there.add(directory)
+                member = tarfile.TarInfo('./' + directory)
+                member.type, member.mode, member.mtime = tarfile.DIRTYPE, 0o755, date
+                out.addfile(member)
+            member = tarfile.TarInfo('./' + path)
+            member.size, member.mode, member.mtime = len(content), 0o644, date
+            out.addfile(member, io.BytesIO(content))
+    return target
+
+
 def os_release(tar):
     with tarfile.open(tar) as archive:
         for member in archive:
@@ -102,6 +121,7 @@ def command_line(*extra):
 class Assembler:
     def __init__(self, work, keys, version, profile):
         self.work, self.keys, self.version, self.profile = work, keys, version, profile
+        self.next_keys = os.path.join(keys, 'next')
 
     def path(self, *parts):
         return os.path.join(self.work, *parts)
@@ -109,9 +129,18 @@ class Assembler:
     def uuid(self, name):
         return make_uuid(self.version, self.profile, name)
 
-    def signing_options(self, name='db'):
-        return ['--private-key', os.path.join(self.keys, f'{name}.key'),
-                '--certificate', os.path.join(self.keys, f'{name}.crt')]
+    def signing_options(self, name, keys=None):
+        return ['--private-key', os.path.join(keys or self.keys, f'{name}.key'),
+                '--certificate', os.path.join(keys or self.keys, f'{name}.crt')]
+
+    def sign_for_boot(self, source, target):
+        """The firmware accepts a file with several signatures if it knows one of the
+        certificates, so the next keys sign as well while they replace the old ones."""
+        for keys in (self.keys, self.next_keys):
+            if os.path.isdir(keys):
+                run('systemd-sbsign', 'sign', *self.signing_options('db', keys), '--output', target, source)
+                source = target
+        return target
 
     def repart(self, name, partitions, *options):
         """Makes a disk with these partitions and returns what systemd-repart says about them."""
@@ -146,6 +175,28 @@ class Assembler:
                  f'{blocks} 1 sha256 {root_hash} {salt[:salt_size].hex()} 1 panic_on_corruption')
         return tree, data_uuid, hash_uuid, table
 
+    def disk(self, root, tree, data_uuid, hash_uuid, date):
+        """The disk image. The second pair of partitions and /var are created at the first start."""
+        # systemd-repart makes no boot partition below 100 MB, so it gets a finished one.
+        # One sector per cluster keeps it FAT32, which UEFI requires, at this size.
+        for directory, _, files in os.walk(self.path('esp'), topdown=False):
+            for entry in (*files, '.'):
+                os.utime(os.path.join(directory, entry), (date, date))
+        esp = self.path('esp.img')
+        run('mkfs.vfat', '-C', '-F', '32', '-S', '512', '-s', '1', '--invariant', '-i',
+            self.uuid('esp')[:8], '-n', 'ESP', esp, str(ESP_SIZE // 1024))
+        run('mcopy', '-i', esp, '-s', '-m', *(self.path('esp', entry) for entry in sorted(os.listdir(self.path('esp')))), '::')
+
+        def partition(kind, file, size, **settings):
+            return {'Type': kind, 'CopyBlocks': file, 'SizeMinBytes': size, 'SizeMaxBytes': size, **settings}
+
+        label = f'gneis_{self.version}'
+        return self.repart('disk.raw', [
+            partition('esp', esp, ESP_SIZE, Label='esp'),
+            partition('root-x86-64', root, ROOT_SIZE, Label=label, UUID=data_uuid, ReadOnly='yes'),
+            partition('root-x86-64-verity', tree, VERITY_SIZE, Label=label, UUID=hash_uuid, ReadOnly='yes'),
+        ])[0]
+
     def module(self, name, files):
         """A disk image with a file system, its hash tree and the signature of the root hash."""
         size = os.path.getsize(files)
@@ -159,6 +210,17 @@ class Assembler:
         ], *self.signing_options('module'))[0]
 
 
+def replace(directory, name, source):
+    """Copies a file whose name has the version and the root hash. A new build of the
+    same version takes the place of the last one, which had another root hash."""
+    target = os.path.join(directory, name)
+    start, _, rest = name.rpartition('_')
+    for old in glob.glob(os.path.join(glob.escape(directory), f'{start}_*.{rest.partition(".")[2]}')):
+        os.rename(old, target)
+    shutil.copyfile(source, target)
+    return target
+
+
 def tree_size(size):
     """Size of the hash tree for this many bytes, with one block for its header."""
     blocks, total = size // 4096, 1
@@ -166,23 +228,6 @@ def tree_size(size):
         blocks = (blocks + 127) // 128
         total += blocks
     return total * 4096
-
-
-def sign_checksums(directory, key):
-    """Lists the checksums of all files in the directory and signs the list."""
-    lines = []
-    for name in sorted(os.listdir(directory)):
-        if not name.startswith('SHA256SUMS'):
-            with open(os.path.join(directory, name), 'rb') as f:
-                lines.append(f'{hashlib.file_digest(f, "sha256").hexdigest()}  {name}\n')
-    file = os.path.join(directory, 'SHA256SUMS')
-    with open(file, 'w', encoding='ascii') as f:
-        f.writelines(lines)
-    with tempfile.TemporaryDirectory(prefix='gpg-') as home:
-        gpg = ('gpg', '--homedir', home, '--batch', '--quiet', '--yes')
-        run(*gpg, '--import', key)
-        run(*gpg, '--output', file + '.gpg', '--detach-sign', file)
-        run('gpgconf', '--homedir', home, '--kill', 'gpg-agent')
 
 
 def copy_added(base_tar, module_tar, target, sign):
@@ -215,8 +260,11 @@ def main():
     parser.add_argument('--keys', required=True)
     parser.add_argument('--tools', help='directory to use in place of gneis-tools.tar')
     parser.add_argument('--compression', default='zstd,level=19', help='for the file systems')
-    parser.add_argument('--test-version', help='make this version of the same content')
+    parser.add_argument('--test-version', help='only make the files for the server, as this version')
+    parser.add_argument('--test-failure', help='a service that fails in the test version')
     options = parser.parse_args()
+    if options.test_failure and not options.test_version:
+        parser.error('--test-failure is only for a test version')
 
     source = os.path.abspath(options.input)
     output = os.path.abspath(options.output)
@@ -256,59 +304,57 @@ def main():
             f'-T{date}', '-U', build.uuid(name + '-fs'), file, tar)
         return file
 
-    root = erofs('root', root_tar)
+    # A new version brings its own boot loader and the keys for the firmware, see
+    # /usr/lib/gneis/update.sh.
+    loader = build.sign_for_boot(os.path.join(source, 'systemd-bootx64.efi'), path('systemd-bootx64.efi'))
+    boot_files = {'systemd-bootx64.efi': loader, 'loader.conf': os.path.join(REPO, 'image', 'loader.conf')}
+    for name in ('PK.auth', 'KEK.auth', 'db.auth'):
+        boot_files[name] = os.path.join(build.next_keys if os.path.isdir(build.next_keys) else build.keys, name)
+    extra = {}
+    for name, file in boot_files.items():
+        with open(file, 'rb') as f:
+            extra['usr/lib/gneis/boot/' + name] = f.read()
+    if options.test_failure:
+        extra[f'usr/lib/systemd/system/{options.test_failure}.d/99-test.conf'] = (
+            b'[Service]\nExecStart=\nExecStart=/usr/bin/false\n')
+    root = erofs('root', add_files(root_tar, path('root.tar'), extra, date))
     tree, data_uuid, hash_uuid, table = build.verity(root)
 
     with open(path('os-release'), 'w', encoding='utf-8') as f:
         f.write(release_text)
     os.makedirs(path('esp', 'EFI', 'Linux'))
-    loader = path('systemd-bootx64.efi')
-    run('systemd-sbsign', 'sign', *build.signing_options(), '--output', loader,
-        os.path.join(source, 'systemd-bootx64.efi'))
-    for target in ('EFI/BOOT/BOOTX64.EFI', 'EFI/systemd/systemd-bootx64.efi'):
+    for name, target in (('systemd-bootx64.efi', 'EFI/BOOT/BOOTX64.EFI'),
+                         ('systemd-bootx64.efi', 'EFI/systemd/systemd-bootx64.efi'),
+                         ('loader.conf', 'loader/loader.conf'),
+                         ('PK.auth', 'loader/keys/auto/PK.auth'),
+                         ('KEK.auth', 'loader/keys/auto/KEK.auth'),
+                         ('db.auth', 'loader/keys/auto/db.auth')):
         os.makedirs(os.path.dirname(path('esp', target)), exist_ok=True)
-        shutil.copyfile(loader, path('esp', target))
-    os.makedirs(path('esp', 'loader', 'keys', 'auto'))
-    shutil.copyfile(os.path.join(REPO, 'image', 'loader.conf'), path('esp', 'loader', 'loader.conf'))
-    for name in ('PK', 'KEK', 'db'):
-        shutil.copyfile(os.path.join(build.keys, f'{name}.auth'), path('esp', 'loader', 'keys', 'auto', f'{name}.auth'))
-    uki = path('esp', 'EFI', 'Linux', f'gneis_{version}.efi')
+        shutil.copyfile(boot_files[name], path('esp', target))
     run('ukify', 'build', '--linux', os.path.join(source, 'bzImage'), '--stub',
         os.path.join(source, 'linuxx64.efi.stub'), '--os-release', '@' + path('os-release'),
         '--cmdline', command_line(f'dm-mod.create="{table}"',
                                   f'dm-mod.waitfor=PARTUUID={data_uuid},PARTUUID={hash_uuid}',
                                   'root=/dev/dm-0', 'rootfstype=erofs', 'ro'),
-        '--signtool', 'systemd-sbsign', '--secureboot-private-key', os.path.join(build.keys, 'db.key'),
-        '--secureboot-certificate', os.path.join(build.keys, 'db.crt'),
-        # With a signature of its own, the kernel could be taken out of the image and
-        # started with any command line.
-        '--no-sign-kernel', '--output', uki)
+        '--output', path('unsigned.efi'))
+    # The kernel in it gets no signature of its own, otherwise it could be taken out of
+    # the image and started with any command line.
+    uki = build.sign_for_boot(path('unsigned.efi'), path('esp', 'EFI', 'Linux', f'gneis_{version}.efi'))
 
-    # systemd-repart makes no boot partition below 100 MB, so it gets a finished one.
-    # One sector per cluster keeps it FAT32, which UEFI requires, at this size.
-    for directory, _, files in os.walk(path('esp'), topdown=False):
-        for entry in (*files, '.'):
-            os.utime(os.path.join(directory, entry), (date, date))
-    esp = path('esp.img')
-    run('mkfs.vfat', '-C', '-F', '32', '-S', '512', '-s', '1', '--invariant', '-i',
-        build.uuid('esp')[:8], '-n', 'ESP', esp, str(ESP_SIZE // 1024))
-    run('mcopy', '-i', esp, '-s', '-m', *(path('esp', entry) for entry in sorted(os.listdir(path('esp')))), '::')
-
-    def partition(kind, file, size, **settings):
-        return {'Type': kind, 'CopyBlocks': file, 'SizeMinBytes': size, 'SizeMaxBytes': size, **settings}
-
-    # The second pair of partitions and /var are created at the first start.
-    label = f'gneis_{version}'
-    disk, _ = build.repart('disk.raw', [
-        partition('esp', esp, ESP_SIZE, Label='esp'),
-        partition('root-x86-64', root, ROOT_SIZE, Label=label, UUID=data_uuid, ReadOnly='yes'),
-        partition('root-x86-64-verity', tree, VERITY_SIZE, Label=label, UUID=hash_uuid, ReadOnly='yes'),
-    ])
-    target = os.path.join(output, f'gneis-{profile}-{version}.raw')
-    shutil.copyfile(disk, target)
-    files = [root, uki, target]
     server = os.path.join(output, 'server')
     os.makedirs(server, exist_ok=True)
+    label = f'gneis-{profile}_{version}'
+    # systemd-sysupdate leaves out the dashes when it writes a UUID into the name of a
+    # downloaded file, and the names on the signed list have to be the same.
+    data_name, hash_name = (value.replace('-', '') for value in (data_uuid, hash_uuid))
+    files = [replace(server, f'{label}_{data_name}.root.raw', root),
+             replace(server, f'{label}_{hash_name}.verity.raw', tree),
+             os.path.join(server, f'{label}.efi')]
+    shutil.copyfile(uki, files[-1])
+
+    if not options.test_version:
+        files.append(os.path.join(output, f'gneis-{profile}-{version}.raw'))
+        shutil.copyfile(build.disk(root, tree, data_uuid, hash_uuid, date), files[-1])
 
     # The kernel accepts only modules with a signature. Its own program makes them.
     with open(os.path.join(source, 'kernel-config-gneis-x86-64'), encoding='utf-8') as f:
@@ -328,7 +374,7 @@ def main():
         copy_added(root_tar, input_tar(os.path.basename(tar)), path(name + '.tar'), sign)
         files.append(os.path.join(server, f'{name}_{version}.raw'))
         shutil.copyfile(build.module(name, erofs(name, path(name + '.tar'))), files[-1])
-    sign_checksums(server, os.path.join(build.keys, 'update.key'))
+    run(os.path.join(REPO, 'scripts', 'sign-list'), server, os.path.join(build.keys, 'update.key'))
 
     for file in files:
         print(f'{os.path.getsize(file) / MB:7.1f} MB  {os.path.basename(file)}')

@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+# Writes the checksums of all files in a directory to SHA256SUMS and signs this list with
+# the key for updates. It runs in the container that has the keys and no network.
+#
+#   scripts/sign-list DIRECTORY KEY
+set -euo pipefail
+
+cd "$1"
+export LC_ALL=C GNUPGHOME
+GNUPGHOME=$(mktemp -d) # thrown away with the container
+files=()
+for file in *; do
+    [[ $file == SHA256SUMS* ]] || files+=("$file")
+done
+sha256sum -- "${files[@]}" >SHA256SUMS
+gpg --batch --quiet --import "$2"
+gpg --batch --quiet --yes --output SHA256SUMS.gpg --detach-sign SHA256SUMS
+gpgconf --kill gpg-agent

@@ -4,6 +4,8 @@
 # project. A second container without a network makes the disk images.
 #
 #   scripts/build                 build everything
+#   scripts/build --release       the same with Yocto's CVE check. It fails when a
+#                                 critical vulnerability is open.
 #   scripts/build --assemble      only make the disk images again
 #   scripts/build TARGET...       build some recipes and nothing else
 #   scripts/build --parse         only parse all recipes
@@ -22,10 +24,15 @@ keys=${GNEIS_KEYS:-$HOME/.local/share/gneis/keys}
 config=kas/gneis.yml
 mkdir -p "$work"/{certificates,downloads,sstate}
 # The kernel gets the certificate for modules, the image the public key for updates.
-# Nothing else in the build knows the keys.
+# Nothing else in the build knows the keys. While they are being replaced, a system
+# accepts the old and the next ones.
 for name in module.crt update.pgp; do
-    if [[ -r $keys/$name ]] && ! cmp -s "$keys/$name" "$work/certificates/$name"; then
-        install -m 644 "$keys/$name" "$work/certificates/$name"
+    accepted=()
+    for file in "$keys/$name" "$keys/next/$name"; do
+        [[ ! -r $file ]] || accepted+=("$file")
+    done
+    if (( ${#accepted[@]} )) && ! cat "${accepted[@]}" | cmp -s - "$work/certificates/$name"; then
+        cat "${accepted[@]}" >"$work/certificates/$name"
     fi
 done
 
@@ -47,9 +54,11 @@ assemble() {
     scripts/container test bash -c '
         qemu-img convert -f raw -O qcow2 -c "$1.raw" "$1.qcow2" &&
         qemu-img resize -q "$1.qcow2" 8G' resize "$image"
-    # The tests need a newer version.
+    # The tests need a newer version, and one after that which does not work.
     scripts/container sign scripts/assemble --profile vm --keys /keys --input "$input" --output /work/images/test \
         --test-version 99.0.0 --compression zstd,level=3
+    scripts/container sign scripts/assemble --profile vm --keys /keys --input "$input" --output /work/images/broken \
+        --test-version 99.0.1 --test-failure gneis-power.service --compression zstd,level=3
     ls -l "$work/images/gneis-vm-$version".* "$work/images/server"
 }
 
@@ -70,6 +79,11 @@ case ${1:-} in
         ;;
     "")
         "${kas[@]}" build "$config"
+        assemble
+        ;;
+    --release)
+        "${kas[@]}" build kas/release.yml
+        scripts/container tools scripts/check-cves /work/build/tmp/deploy/images/gneis-x86-64 /work/images
         assemble
         ;;
     -*)
