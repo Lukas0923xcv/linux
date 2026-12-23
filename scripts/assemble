@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""Turns the output of the Yocto build into a signed, bootable disk image.
+"""Turns the output of the Yocto build into a signed, bootable disk image and signed modules.
 
 usage: assemble --profile vm --input DIR --output DIR --keys DIR [--tools DIR]
+                [--test-version VERSION]
 
 The input directory is the one Yocto puts its images in. This step is separate
 from the build because it is the one that signs, and the build must never see a
@@ -9,12 +10,22 @@ private key.
 
 The firmware checks the signature of the boot loader and of the kernel image.
 The kernel image contains the root hash, and with it the kernel checks every
-block of the root file system.
+block of the root file system. A module has the same kind of protection, with a
+signature that fits the certificate in the kernel.
+
+The directory "server" in the output is for the update server, as it is. It keeps
+the files of earlier versions, so that a system can still add a module that fits.
+
+The tests need a second version to update to. --test-version makes one that only
+differs in its number.
 """
 import argparse
+import glob
 import hashlib
+import io
 import json
 import os
+import re
 import shutil
 import struct
 import subprocess
@@ -22,6 +33,9 @@ import sys
 import tarfile
 import tempfile
 import uuid
+
+sys.dont_write_bytecode = True  # the repository is read-only in the container
+from modulefiles import module_files  # noqa: E402
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 MB = 1024 * 1024
@@ -42,6 +56,19 @@ def unpack_tools(archive, directory):
     with tarfile.open(archive) as tar:
         tar.extractall(directory, filter='tar')
     return directory
+
+
+def change_version(source, target, old, new):
+    """Copies a tar file with another version number in it."""
+    places = re.compile(r'usr/lib/(os-release|extension-release\.d/[^/]+|gneis/modules/[^/]+/version)$')
+    with tarfile.open(source) as archive, tarfile.open(target, 'w') as out:
+        for member in archive:
+            content = archive.extractfile(member).read() if member.isfile() else None
+            if content is not None and places.match(member.name.removeprefix('./')):
+                content = content.replace(old.encode(), new.encode())
+                member.size = len(content)
+            out.addfile(member, io.BytesIO(content) if content is not None else None)
+    return target
 
 
 def os_release(tar):
@@ -119,6 +146,66 @@ class Assembler:
                  f'{blocks} 1 sha256 {root_hash} {salt[:salt_size].hex()} 1 panic_on_corruption')
         return tree, data_uuid, hash_uuid, table
 
+    def module(self, name, files):
+        """A disk image with a file system, its hash tree and the signature of the root hash."""
+        size = os.path.getsize(files)
+        common = {'VerityMatchKey': 'root', 'Label': f'{name}_{self.version}'}
+        return self.repart(name + '.raw', [
+            common | {'Type': 'root-x86-64', 'Verity': 'data', 'CopyBlocks': files,
+                      'SizeMinBytes': size, 'SizeMaxBytes': size},
+            common | {'Type': 'root-x86-64-verity', 'Verity': 'hash',
+                      'SizeMinBytes': tree_size(size), 'SizeMaxBytes': tree_size(size)},
+            common | {'Type': 'root-x86-64-verity-sig', 'Verity': 'signature'},
+        ], *self.signing_options('module'))[0]
+
+
+def tree_size(size):
+    """Size of the hash tree for this many bytes, with one block for its header."""
+    blocks, total = size // 4096, 1
+    while blocks > 1:
+        blocks = (blocks + 127) // 128
+        total += blocks
+    return total * 4096
+
+
+def sign_checksums(directory, key):
+    """Lists the checksums of all files in the directory and signs the list."""
+    lines = []
+    for name in sorted(os.listdir(directory)):
+        if not name.startswith('SHA256SUMS'):
+            with open(os.path.join(directory, name), 'rb') as f:
+                lines.append(f'{hashlib.file_digest(f, "sha256").hexdigest()}  {name}\n')
+    file = os.path.join(directory, 'SHA256SUMS')
+    with open(file, 'w', encoding='ascii') as f:
+        f.writelines(lines)
+    with tempfile.TemporaryDirectory(prefix='gpg-') as home:
+        gpg = ('gpg', '--homedir', home, '--batch', '--quiet', '--yes')
+        run(*gpg, '--import', key)
+        run(*gpg, '--output', file + '.gpg', '--detach-sign', file)
+        run('gpgconf', '--homedir', home, '--kill', 'gpg-agent')
+
+
+def copy_added(base_tar, module_tar, target, sign):
+    """Writes a tar with what the module has on top of the base. sign() gets the content
+    of each kernel module and returns it with a signature."""
+    added, problems = module_files(base_tar, module_tar)
+    if problems:
+        sys.exit(f'assemble: {os.path.basename(module_tar)}: ' + '\n  '.join(['', *problems[:20]]).strip())
+    wanted = set(added)
+    for name in added:
+        while '/' in name:
+            name = name.rpartition('/')[0]
+            wanted.add(name)
+    with tarfile.open(module_tar) as source, tarfile.open(target, 'w') as out:
+        for member in source:
+            if member.name.removeprefix('./').rstrip('/') not in wanted:
+                continue
+            content = source.extractfile(member).read() if member.isfile() else None
+            if member.name.endswith('.ko'):
+                content = sign(content)
+                member.size = len(content)
+            out.addfile(member, io.BytesIO(content) if content is not None else None)
+
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -127,7 +214,8 @@ def main():
     parser.add_argument('--output', required=True)
     parser.add_argument('--keys', required=True)
     parser.add_argument('--tools', help='directory to use in place of gneis-tools.tar')
-    parser.add_argument('--compression', default='zstd,level=19', help='for the root file system')
+    parser.add_argument('--compression', default='zstd,level=19', help='for the file systems')
+    parser.add_argument('--test-version', help='make this version of the same content')
     options = parser.parse_args()
 
     source = os.path.abspath(options.input)
@@ -145,6 +233,16 @@ def main():
 
     # The container is thrown away after the run, and this directory with it.
     work = tempfile.mkdtemp(prefix='assemble-')
+
+    def input_tar(name):
+        tar = os.path.join(source, name)
+        if not options.test_version:
+            return tar
+        return change_version(tar, os.path.join(work, name), release['VERSION_ID'], options.test_version)
+
+    if options.test_version:
+        root_tar = input_tar(os.path.basename(root_tar))
+        release_text, version = os_release(root_tar)[0], options.test_version
     build = Assembler(work, os.path.abspath(options.keys), version, profile)
     path = build.path
 
@@ -152,9 +250,13 @@ def main():
     paths = [os.path.join(tools, d) for d in ('usr/bin/python3-native', 'usr/bin', 'usr/sbin')]
     os.environ['PATH'] = os.pathsep.join(paths + [os.environ['PATH']])
 
-    root = path('root.erofs')
-    run('mkfs.erofs', f'-z{options.compression}', '-C65536', '--quiet', '--tar=f',
-        f'-T{date}', '-U', build.uuid('root-fs'), root, root_tar)
+    def erofs(name, tar):
+        file = path(name + '.erofs')
+        run('mkfs.erofs', f'-z{options.compression}', '-C65536', '--quiet', '--tar=f',
+            f'-T{date}', '-U', build.uuid(name + '-fs'), file, tar)
+        return file
+
+    root = erofs('root', root_tar)
     tree, data_uuid, hash_uuid, table = build.verity(root)
 
     with open(path('os-release'), 'w', encoding='utf-8') as f:
@@ -204,8 +306,31 @@ def main():
     ])
     target = os.path.join(output, f'gneis-{profile}-{version}.raw')
     shutil.copyfile(disk, target)
+    files = [root, uki, target]
+    server = os.path.join(output, 'server')
+    os.makedirs(server, exist_ok=True)
 
-    for file in (root, uki, target):
+    # The kernel accepts only modules with a signature. Its own program makes them.
+    with open(os.path.join(source, 'kernel-config-gneis-x86-64'), encoding='utf-8') as f:
+        algorithm = re.search(r'^CONFIG_MODULE_SIG_HASH="(\w+)"$', f.read(), re.M).group(1)
+
+    def sign(content):
+        file = path('module.ko')
+        with open(file, 'wb') as f:
+            f.write(content)
+        run('env', 'LD_LIBRARY_PATH=' + os.path.join(tools, 'usr/lib'), os.path.join(source, 'sign-file'), algorithm,
+            os.path.join(build.keys, 'module.key'), os.path.join(build.keys, 'module.crt'), file)
+        with open(file, 'rb') as f:
+            return f.read()
+
+    for tar in sorted(glob.glob(os.path.join(glob.escape(source), 'gneis-module-*-gneis-x86-64.rootfs.tar'))):
+        name = os.path.basename(tar).removeprefix('gneis-module-').removesuffix('-gneis-x86-64.rootfs.tar')
+        copy_added(root_tar, input_tar(os.path.basename(tar)), path(name + '.tar'), sign)
+        files.append(os.path.join(server, f'{name}_{version}.raw'))
+        shutil.copyfile(build.module(name, erofs(name, path(name + '.tar'))), files[-1])
+    sign_checksums(server, os.path.join(build.keys, 'update.key'))
+
+    for file in files:
         print(f'{os.path.getsize(file) / MB:7.1f} MB  {os.path.basename(file)}')
 
 

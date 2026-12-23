@@ -11,6 +11,10 @@ found and the run ends with an error if there was anything:
   services  the sandbox of every service, rated by systemd-analyze security
   kernel    kernel configuration, command line and sysctl settings, compared
             with the recommendations of kernel-hardening-checker
+  module    a module only adds files below /usr, and SECURITY.md names every
+            kernel setting that it changes
+
+For a module the first three look at what it has on top of the base.
 """
 import argparse
 import glob
@@ -22,14 +26,27 @@ import sys
 import tarfile
 import tempfile
 
+sys.dont_write_bytecode = True  # the repository is read-only in the container
+from modulefiles import module_files  # noqa: E402
+
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 MACHINE = 'gneis-x86-64'
+BASE = 'gneis-image-vm'
+MODULE = 'gneis-module-'
 
 # Higher is worse. systemd itself calls everything up to 5 "OK".
 EXPOSURE = 4.5
 # These three start the shell of the admin, who has to be able to do everything.
 # The part of sshd that talks to strangers has an AppArmor profile.
 NOT_SANDBOXED = {'getty@.service', 'serial-getty@.service', 'sshd@.service'}
+
+# Programs without control flow protection, because their compiler cannot do it.
+NO_CONTROL_FLOW = {
+    '/usr/bin/podman': 'Go',
+    '/usr/libexec/podman/quadlet': 'Go',
+    '/usr/libexec/podman/aardvark-dns': 'Rust',
+    '/usr/libexec/podman/netavark': 'Rust',
+}
 
 # What kernel-hardening-checker recommends and Gneis does differently.
 KERNEL_EXCEPTIONS = {
@@ -70,7 +87,7 @@ def listed_packages():
     """PACKAGES.md as a dictionary from image to packages. The text above a table names its images."""
     images = {}
     with open(os.path.join(REPO, 'PACKAGES.md'), encoding='utf-8') as f:
-        sections = f.read().split('\n## ')[1:]
+        sections = re.split(r'\n###? ', f.read())[1:]
     for section in sections:
         packages = re.findall(r'^\| ([a-z0-9]\S*) \| \S.* \|$', section, re.M)
         for image in re.findall(r'`(gneis-\S+)`', section.split('\n|')[0]):
@@ -78,10 +95,13 @@ def listed_packages():
     return images
 
 
-def check_packages(image, manifest):
-    names = listed_packages().get(image, [])
+def installed_packages(manifest):
     with open(manifest, encoding='utf-8') as f:
-        installed = {line.split()[0] for line in f if line.strip()}
+        return {line.split()[0] for line in f if line.strip()}
+
+
+def check_packages(image, installed):
+    names = listed_packages().get(image, [])
     for name in sorted(installed.difference(names)):
         yield f'{name} is not in PACKAGES.md'
     for name in sorted(set(names) - installed):
@@ -92,23 +112,23 @@ def check_packages(image, manifest):
 
 # Programs and libraries ----------------------------------------------------------
 
-def elf_files(root):
+def elf_files(root, only):
     from elftools.elf.elffile import ELFFile
     for directory, _, files in os.walk(root):
         for name in sorted(files):
             path = os.path.join(directory, name)
-            if not os.path.islink(path):
+            if not os.path.islink(path) and (only is None or os.path.relpath(path, root) in only):
                 with open(path, 'rb') as f:
                     if f.read(4) == b'\x7fELF':
                         f.seek(0)
                         yield path.removeprefix(root), ELFFile(f)
 
 
-def check_programs(root):
+def check_programs(root, only=None):
     from elftools.elf.enums import ENUM_DT_FLAGS, ENUM_DT_FLAGS_1
     libraries = {name for _, _, names in os.walk(root) for name in names if '.so' in name}
     count = 0
-    for name, elf in elf_files(root):
+    for name, elf in elf_files(root, only):
         if elf['e_type'] == 'ET_REL':
             continue  # a kernel module
         count += 1
@@ -128,8 +148,8 @@ def check_programs(root):
             yield f'{name}: has memory that is writable and executable'
         if 'DT_TEXTREL' in values or flags & ENUM_DT_FLAGS['DF_TEXTREL']:
             yield f'{name}: has code that is changed while it is loaded'
-        if features != [3]:
-            yield f'{name}: built without control flow protection'
+        if (features == [3]) == (name in NO_CONTROL_FLOW):
+            yield f'{name}: ' + ('needs no exception in check-image' if features == [3] else 'built without control flow protection')
         for kind, tag in tags:
             if kind in ('DT_RPATH', 'DT_RUNPATH') and getattr(tag, kind[3:].lower()) != '/usr/lib/systemd':
                 yield f'{name}: looks for libraries in {getattr(tag, kind[3:].lower())}'
@@ -141,24 +161,28 @@ def check_programs(root):
                 for entry in json.loads(note['n_descdata'].rstrip(b'\0')):
                     if not libraries.intersection(entry['soname']):
                         yield f'{name}: may load {" or ".join(entry["soname"])}, which is not there ({entry["description"]})'
-    if not count:
+    if not count and only is None:
         yield 'no programs found, the check itself is broken'
 
 
 # Services ----------------------------------------------------------------------
 
-def check_services(root):
+def check_services(root, only=None):
     directory = os.path.join(root, 'usr/lib/systemd/system')
     units = []
     for name in sorted(os.listdir(directory)):
         path = os.path.join(directory, name)
+        if only is not None and os.path.relpath(path, root) not in only:
+            continue
         if name.endswith('.service') and not os.path.islink(path) and name not in NOT_SANDBOXED:
             text = ''
             for file in (path, *sorted(glob.glob(glob.escape(path) + '.d/*.conf'))):
                 with open(file, encoding='utf-8') as f:
                     text += f.read()
-            if re.search(r'^ExecStart=.', text, re.M):
+            if re.search(r'^Exec\w+=.', text, re.M):
                 units.append(name)
+    if not units and only is not None:
+        return
     text = output('systemd-analyze', 'security', '--offline=true', f'--root={root}', '--no-pager', *units)
     rated = re.findall(r'Overall exposure level for (\S+): ([\d.]+)', text)
     if len(rated) != len(units) or not units:
@@ -196,16 +220,63 @@ def check_kernel(directory, root):
         yield 'only few options were compared, the check itself is broken'
 
 
+# Modules -----------------------------------------------------------------------
+
+def settings(file):
+    values = {}
+    if os.path.exists(file):
+        with open(file, encoding='utf-8') as f:
+            for line in f:
+                key, equals, value = line.partition('=')
+                if equals and key[0] not in '#;':
+                    values[key.strip().removeprefix('-')] = value.strip()
+    return values
+
+
+def check_module(name, root):
+    info = os.path.join(root, 'usr/lib/gneis/modules', name)
+    base = settings(os.path.join(root, 'usr/lib/sysctl.d/60-gneis.conf'))
+    with open(os.path.join(REPO, 'SECURITY.md'), encoding='utf-8') as f:
+        documented = f.read()
+    for key, value in settings(os.path.join(info, 'sysctl.conf')).items():
+        if key not in base:
+            yield f'{key} is not in 60-gneis.conf, so nothing would set it back'
+        if name != 'example' and f'`{key}={value}`' not in documented:
+            yield f'SECURITY.md does not mention `{key}={value}`'
+    file = os.path.join(info, 'tmpfiles.conf')
+    if os.path.exists(file):
+        with open(file, encoding='utf-8') as f:
+            lines = [line.split() for line in f if line[0] not in '#\n']
+        deleted = {line[1] for line in lines if '$' in line[0]}
+        for line in lines:
+            # systemd-tmpfiles keeps it, and with it the directory above.
+            if line[1] not in deleted and any(line[1].startswith(path + '/') for path in deleted):
+                yield f'tmpfiles.conf: {line[1]} needs a "$" too, or it stays when the module is removed'
+    with open(os.path.join(info, 'about'), encoding='utf-8') as f:
+        if len(f.readline()) > 60:
+            yield 'the first line of "about" is too long for "gneis module list"'
+
+
+def profiles(root):
+    names = []
+    for file in glob.glob(os.path.join(glob.escape(root), 'usr/lib/gneis/modules/*/apparmor-profiles')):
+        with open(file, encoding='utf-8') as f:
+            names += f.read().split()
+    return names
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('directory')
     parser.add_argument('--tools', help='directory to use in place of gneis-tools.tar')
     options = parser.parse_args()
     directory = os.path.abspath(options.directory)
-    images = sorted(glob.glob(os.path.join(glob.escape(directory), f'gneis-*-{MACHINE}.rootfs.manifest')))
-    if not images:
-        sys.exit(f'check-image: no image in {directory}')
-    problems = 0
+    suffix = f'-{MACHINE}.rootfs.'
+    manifests = {os.path.basename(file).removesuffix(suffix + 'manifest'): installed_packages(file)
+                 for file in sorted(glob.glob(os.path.join(glob.escape(directory), f'gneis-*{suffix}manifest')))}
+    if BASE not in manifests:
+        sys.exit(f'check-image: there is no {BASE} in {directory}')
+    problems, owner = 0, {}
     with tempfile.TemporaryDirectory(prefix='check-') as work:
         tools = options.tools
         if not tools:
@@ -215,15 +286,24 @@ def main():
         os.environ['PATH'] = os.pathsep.join(paths + [os.environ['PATH']])
         # pyelftools comes with them too.
         sys.path += glob.glob(os.path.join(glob.escape(tools), 'usr/lib/python3*/site-packages'))
-        for manifest in images:
-            image = os.path.basename(manifest).removesuffix(f'-{MACHINE}.rootfs.manifest')
-            root = os.path.join(work, image)
-            unpack(manifest.removesuffix('manifest') + 'tar', root)
-            for problem in (*check_packages(image, manifest), *check_programs(root), *check_services(root),
-                            *check_kernel(directory, root)):
+        for image, installed in manifests.items():
+            root, archive = os.path.join(work, image), os.path.join(directory, image + suffix + 'tar')
+            unpack(archive, root)
+            if image.startswith(MODULE):
+                added, found = module_files(os.path.join(directory, BASE + suffix + 'tar'), archive)
+                added = set(added)
+                found += [*check_packages(image, installed - manifests[BASE]), *check_programs(root, added),
+                          *check_services(root, added), *check_module(image.removeprefix(MODULE), root)]
+                for profile in profiles(root):
+                    if owner.setdefault(profile, image) != image:
+                        found.append(f'the AppArmor profile {profile} is in {owner[profile]} as well')
+            else:
+                found = [*check_packages(image, installed), *check_programs(root), *check_services(root),
+                         *check_kernel(directory, root)]
+            for problem in found:
                 print(f'{image}: {problem}', file=sys.stderr)
                 problems += 1
-    print(f'check-image: {len(images)} images, {problems} problems')
+    print(f'check-image: {len(manifests)} images, {problems} problems')
     return 1 if problems else 0
 
 
