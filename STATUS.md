@@ -6,7 +6,7 @@ Last change: 23.12.2026
 |---|---|---|
 | 1 `vm` image, network, SSH on request | finished | `fba90e2` |
 | 2 Secure Boot, verity, encrypted `/var` | finished | `0613d56` |
-| 3 Hardening | finished | |
+| 3 Hardening | finished | `9a77ddc` |
 | 4 Module system, podman | in progress | |
 | 5 Updates and rollback | open | |
 | 6 Remaining modules | open | |
