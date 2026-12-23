@@ -1,0 +1,23 @@
+# One process reads the configuration and the keys as root. The others answer the
+# requests and run as nginx.
+profile nginx flags=(attach_disconnected) {
+	include <gneis-base>
+	include <gneis-accounts>
+	/usr/sbin/nginx mrix,
+	/usr/lib/gneis/modules/nginx/nginx.conf r,
+	/usr/share/nginx/mime.types r,
+
+	capability net_bind_service,
+	capability setgid,
+	capability setuid,
+	network inet dgram,
+	network inet stream,
+	network inet6 dgram,
+	network inet6 stream,
+
+	/run/nginx/nginx.pid rw,
+	/run/systemd/resolve/stub-resolv.conf r,
+	/var/cache/nginx/{,**} rwk,
+	/var/lib/gneis/config/nginx/{,**} r,
+	/var/lib/nginx/{,**} r,
+}

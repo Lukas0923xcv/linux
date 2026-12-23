@@ -1,0 +1,11 @@
+Web server and reverse proxy (nginx)
+
+It answers nothing until you add a server in /etc/gneis/nginx/NAME.conf, with the
+certificate and the key next to it. After a change:
+
+  systemctl reload nginx
+
+Ports 80 and 443 are open to everyone while the module is installed. Web pages can
+lie in /var/lib/nginx. To pass requests on to another machine, open the way there:
+
+  gneis port open 8080/tcp --to SUBNET
