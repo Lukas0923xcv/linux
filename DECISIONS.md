@@ -151,6 +151,19 @@ closed 18 security holes, two of them in net/http (CVE-2026-97047, CVE-2026-9704
 `go-version.inc` moves the compiler and the library to 1.26.12. Yocto's CVE check does
 not look into programs, so it would not have reported this.
 
+### Newest release of curl
+
+Yocto 6.0.5 ships curl 8.19.0 with patches for single holes. The CVE check of 23.12.2026
+still found 35 open ones in it, five of them with a score above 9.0. Gneis cannot run into
+these five: Digest, proxies, `.netrc` and wolfSSL are not built, and with OpenSSL curl has
+a native certificate store only on Windows. Yet every release would need a written
+exception for each, so the image gets curl 8.24.0, which no published report names. curl
+has no long-term branch, only its newest release has every fix. The programs for the build
+keep Yocto's version, since a change there would rebuild the compilers.
+
+systemd uses curl to fetch updates and to send the journal. FTP, cookies, WebSockets and
+whatever else HTTP and HTTPS do not need is left out.
+
 ### No initrd
 
 The kernel mounts the root file system itself, using parameters inside the boot
@@ -274,9 +287,10 @@ Ctrl+Alt+Del does nothing.
 
 AppArmor profiles are text that `apparmor_parser` turns into the form the kernel
 takes. That happens in the build, so the image contains neither the compiler nor
-the text. The profiles of a module are compiled the same way. Yocto's security layer has a recipe for AppArmor, but it always brings
-the Python and Perl tools. `apparmor_4.0.3.bb` builds the library for systemd and
-the compiler for the build machine, nothing else.
+the text. The profiles of a module are compiled the same way. Yocto's security layer has
+a recipe for AppArmor, but it always brings the Python and Perl tools.
+`apparmor_4.0.bb` builds the library for systemd and the compiler for the build machine,
+nothing else.
 
 systemd loads the compiled profiles as its first step, before any other program
 runs. It looks for them under a checksum of what the kernel's AppArmor can do. The
@@ -405,6 +419,93 @@ shows them. Everything else needs `gneis port open`. The rules are settings in
 that brings a new index would replace the one of another module, so the base has the
 complete list and the files come with the module that needs them.
 
+## Updates
+
+### Three steps with different rights
+
+`gneis-fetch` downloads and has no rights. It runs `systemd-sysupdate`, which only
+takes files from the signed list. `gneis-verify` then compares the files with the list
+once more, without a network, because the first step talks to the server and somebody
+who took it over could leave any file. Only after that, root copies them and lets
+`systemd-sysupdate` write them to the disk.
+
+The list says which version a boot image is, and the update key signs the list. The
+boot image has its own signature and its own version number inside. `gneis` compares the
+two, so whoever has the update key alone cannot pass off an old version as a new one.
+
+### The boot image comes last
+
+`systemd-sysupdate` writes the root file system, then its hash tree, then the boot
+image. A machine that loses its power in between still starts the version it had, and
+the next run repairs the rest. The modules for the new version are there before any of
+this begins.
+
+The boot partition is FAT, where a power cut can leave a new file that has its name and no
+content. `systemd-sysupdate` takes it for an installed version. So `gneis` keeps a note on
+`/var` while a version is written, and if it is still there at the next run, everything but
+the running version is written again.
+
+### What counts as a version that works
+
+The boot loader starts a new version three times at most. `gneis-health.service` ends
+this counting when the start is finished, the firewall is loaded, the network has an
+address, SSH listens if it is on, all modules are active and no service has failed or is
+started again and again. It has to find that six times in a row, within half a minute,
+because a service can also fail a moment after its start. A service that had failed before
+the update does not count. After ten minutes without success it restarts the machine, and
+after three such starts the old version is back.
+
+A network that is down at the first start of a new version therefore makes it look
+broken. That is on purpose: a server that nobody can reach is the worst result of an
+update, and `gneis update retry` is one command.
+
+A service watches the time from the first moment that the disk is open, and the
+hardware watchdog restarts a machine where systemd itself hangs. Nothing watches the
+time before that, so a kernel that hangs early needs a reset by hand. It counts as one
+of the three tries.
+
+### Restarts only at night
+
+A new version needs a restart, and a security fix is of no use without one. So the
+machine restarts by itself, between 02:00 and 06:00. If nobody could type the
+passphrase at that time, it waits. `UPDATE=manual` leaves everything to the admin.
+
+### The boot loader is replaced after the first good start
+
+There is only one boot loader on the disk, and both versions start with it. The new one
+is part of the verified root file system and gets its place when the new version has
+shown that it works. The keys for the firmware come the same way.
+
+### One release at a time carries two sets of keys
+
+To replace the keys, one release is signed by the old and the new ones and accepts
+both. For Secure Boot this is a second signature in the same file, so a machine starts
+it before and after its firmware got the new keys. Whoever is not ready for the release
+after that simply stays on this one.
+
+The other way would be a list of accepted keys that the running system extends by
+itself. That needs the key above it, KEK, for every change, and the TPM would refuse the
+disk afterwards all the same.
+
+### The CVE check of Yocto decides about a release
+
+`make release` stops at every open vulnerability with a score of 9.0 or more, unless
+`cve-exceptions` has the reason why the release is fine. The reason is part of the report
+and of the history of this repository.
+
+The databases are always the newest ones, not a pinned state. For the kernel, the SBOM
+lists the files that it was built from, so a hole in a driver that is not there does not
+count. Yocto normally takes this list from debug information, which Gneis does not build.
+
+### Point releases only
+
+`scripts/update-pins` stays on the same long-term branches: Yocto 6.0, Linux 6.18, systemd
+259 and AppArmor 4.0. A new branch is a decision for a person, with a look at what changed.
+curl has no such branch and moves to every new release of curl 8, whose interface stays the
+same.
+The build container and the tools for the checks keep their versions as well, because they
+do not end up in the image.
+
 ## podman
 
 ### Without a service
@@ -456,6 +557,10 @@ container from a Quadlet file still runs inside of the control group of its serv
 All settings are in `/etc/gneis/gneis.conf`, which is on `/var` and survives
 updates. The file has `KEY=VALUE` lines. It is parsed against a list of known
 keys and never executed. One bad line means that nothing is applied.
+
+The one exception is a setting whose name this version does not know, which can happen
+after `gneis update back`. At the start such a line becomes a comment and the console says
+so. Without this, going back would drop the address and the SSH key of a server too.
 
 ### Root password hash
 
