@@ -9,6 +9,7 @@ than the usual recommendation.
 |---|---|---|
 | Someone on the network | No port is open until the admin opens one. SSH takes ed25519 keys only, from one subnet | Bugs in the network code of the kernel and in programs that listen. NTP and DNS answers can be forged |
 | Someone who controls a service | Its sandbox and its AppArmor profile. It reaches only the addresses and ports it needs, and starts no program from a writable place | A bug in the kernel leads to root |
+| Someone who controls the update server | The list of files is signed with the update key, and each module with the module key. The download runs without rights | They can hold back new versions |
 | Someone who is root for a while | The operating system is read-only, every block is checked, and the kernel loads only signed modules. After a restart all programs are the original ones | Everything on `/var`: settings, SSH keys, data. They can add their own SSH key to the settings |
 | Someone who steals the disk | `/var` is encrypted. The key is in the TPM of the machine | How much data there is |
 | Someone who steals the whole machine | It starts signed software only and shows a login prompt | The TPM gives the key to this software, so a hole in a signed version opens the data |
@@ -59,9 +60,9 @@ problem, dm-verity finds every change.
 ### Time and names
 
 NTP and DNS are neither encrypted nor signed. Someone between the machine and
-its servers can set the clock or answer with wrong addresses. The connection to
-the log server uses HTTPS and does not trust an address alone. A wrong clock can
-still make an expired certificate look valid.
+its servers can set the clock or answer with wrong addresses. The connections to
+the log server and the update server use HTTPS and do not trust an address alone. A
+wrong clock can still make an expired certificate look valid.
 
 ### Root
 
@@ -98,8 +99,39 @@ with `systemd-analyze security`. It stops when something is worse than this list
 The limit is 4.5 on a scale where 10 is open. `getty@`, `serial-getty@` and
 `sshd@` are not rated, because they start the shell of the admin.
 
+### Programs
+
+Every program is built with protection of its control flow (Intel CET), except
+those in Go and Rust, whose compilers cannot do it: `podman`, `quadlet`, `netavark`
+and `aardvark-dns`. Both languages check the borders of memory themselves.
+
 ### systemd
 
 Two patches change its behaviour, both towards more security: the boot stub
 ignores kernel options that a host passes in, and no program starts from `/run`
 or `/dev/shm`.
+
+## Modules
+
+A module can only bring files that are signed with the module key. What it changes
+about the base ends when it is removed, and `gneis module add` shows it before that.
+
+### podman
+
+| Setting | Reason | What is left |
+|---|---|---|
+| `net.ipv4.ip_forward=1`, `net.ipv6.conf.all.forwarding=1` | Packets have to pass between the network and the containers | The firewall drops everything between them that no rule allows |
+| `user.max_user_namespaces=1024` | Each container gets user IDs of its own | Only root can use it in practice: the AppArmor profile of the containers and the sandbox of every service forbid new user namespaces |
+
+A few more things are different from the base:
+
+- `podman` itself runs as root and is not confined. It is started by the admin or by
+  systemd, never by a request from the network. The programs in a container are
+  confined by AppArmor, a filter for system calls and their user namespace.
+- Programs from container images start, although no program starts from anywhere
+  else on `/var`. Who may bring an image is decided by `podman image trust`. Programs
+  in volumes do not start.
+- Root can start a container with any rights, for example with `--privileged`. The
+  defaults only protect those who use them.
+- Containers in the same network of podman reach each other. The firewall is only
+  between them and everything else.

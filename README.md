@@ -17,7 +17,7 @@ asked for.
 
 You need a Linux PC with x86-64, `git`, `make` and Docker or Podman. The compiler
 and everything else runs in containers with fixed versions. The first build takes
-a few hours and needs about 20 GB in `build/`.
+a few hours and needs about 30 GB in `build/`.
 
 ```bash
 make keys
@@ -133,6 +133,8 @@ gneis password                  set the password for the local console
 gneis ssh enable --key 'ssh-ed25519 ...' --from 192.168.10.0/24
 gneis ssh disable
 gneis disk                      show how the encrypted disk is unlocked
+gneis port                      list the ports that you opened
+gneis module                    list the optional software
 ```
 
 The root file system cannot be changed, not even by root. All data is in `/var`,
@@ -154,6 +156,132 @@ in `.crt` in `/etc/gneis/certificates`. If the log server asks for a certificate
 put it into `/etc/gneis/log-client.crt` and its key into `/etc/gneis/log-client.key`.
 After that, run `gneis apply`. `gneis status` shows whether the upload runs, and
 messages from the time without a connection follow later.
+
+### Open a port
+
+The firewall drops everything that no rule allows, in both directions. These
+commands add rules that stay after a restart:
+
+```
+gneis port                                      list what you opened
+gneis port open 443/tcp --from any              let others connect to this port
+gneis port open 443/tcp --to any                let programs of this system connect out
+gneis port open 443/tcp --to any --containers   let containers connect out
+gneis port close 443/tcp --from any             the same words close it again
+```
+
+In place of `any` you can name a subnet such as `192.168.10.0/24`. Port 22 has its
+own command, `gneis ssh`.
+
+## Modules
+
+A module adds software to the read-only system. It is one signed file, and the
+system lays its content over `/usr` without unpacking it. The kernel checks every
+block when it is read, like in the base.
+
+| Module | What it is |
+|---|---|
+| `podman` | Containers, started by hand or by systemd (Quadlet) |
+
+```
+gneis module                    list them
+gneis module add podman         download, check and install
+gneis module show podman        what it is and what it changes
+gneis module remove podman      remove it and its data
+```
+
+`add` shows the kernel settings, kernel modules and firewall rules that the module
+brings, and asks before it installs. Everything a module changes goes back when it
+is removed. `remove --keep-data` leaves its data and its configuration for later.
+
+`make build` puts the modules into `build/images/server`, next to a signed list of
+their checksums. Copy this directory to an HTTPS server, and give the machine its
+address:
+
+```
+UPDATE_URL=https://updates.example.net/gneis
+```
+
+Without a server, copy the file of the module to the machine and run
+`gneis module add ./podman_0.1.0.raw`. A module only fits the version of Gneis that
+it was built with.
+
+### podman
+
+There is no service that waits for commands, and no container is there at first. The
+module trusts no image either, so say which ones you want. This allows and downloads
+one, and starts it by hand:
+
+```bash
+gneis port open 443/tcp --to any
+```
+
+```bash
+podman image trust set --type accept docker.io/library/nginx
+```
+
+```bash
+podman run -d --name web -p 8080:80 docker.io/library/nginx:stable
+```
+
+A published port is still closed until you open it with `gneis port open 8080/tcp
+--from SUBNET`. A container that has to connect to others needs a rule with
+`--containers`. Between containers in the same network of podman nothing is
+filtered, so put those that should not meet into different networks.
+
+What should start with the system goes into a file in `/etc/containers/systemd`, for
+example `web.container`:
+
+```
+[Container]
+Image=docker.io/library/nginx:stable
+AutoUpdate=registry
+PublishPort=8080:80
+Volume=pages.volume:/usr/share/nginx/html:ro,idmap
+
+[Install]
+WantedBy=multi-user.target
+```
+
+An empty file `pages.volume` next to it creates the volume. Start it the first time
+with `systemctl daemon-reload && systemctl start web`. Once a day the system looks
+for new images of the containers with `AutoUpdate=registry`.
+
+Each container has user IDs of its own, and they can change at every start. That is
+why volumes need the option `idmap`: the files keep the IDs from inside the
+container. No program can start from a volume, and a container cannot create user
+namespaces, mount file systems or load programs into the kernel (eBPF).
+
+### Make your own module
+
+`meta-gneis/recipes-modules/example` is a small module to copy. It has a web server
+that greets, and every file that a module can have. The tests install it on each
+run, so it works.
+
+1. Copy the directory to `meta-gneis/recipes-modules/NAME`, and put `NAME` in the
+   place of `example` in the names of its files and in their content.
+2. List the packages with your software in `RDEPENDS` in `gneis-NAME.bb`. Software
+   that no layer has needs a recipe of its own.
+3. Change the files in `files/rootfs/usr/lib/gneis/modules/NAME`:
+
+   | File | Content |
+   |---|---|
+   | `about` | What the module is, for `gneis module show`. The first line is for the list and has at most 60 characters |
+   | `firewall.nft` | Firewall rules for `nft` |
+   | `sysctl.conf` | Kernel settings that have to differ from the base |
+   | `kernel-modules` | Kernel modules, one per line. `recipes-kernel/linux/files/gneis-modules.cfg` has to build them |
+   | `tmpfiles.conf` | Directories in `/var`. A `$` after the type marks what `remove` deletes. Every line below such a directory needs one too |
+
+   Only `about` has to be there.
+4. Put the units into `files/rootfs/usr/lib/systemd/system`, each with a sandbox, and
+   the AppArmor profiles into `files/apparmor`. `WantedBy=` works as usual.
+5. Add `NAME` to `GNEIS_MODULES` in `meta-gneis/conf/distro/gneis.conf`, and a table
+   with its packages to `PACKAGES.md`.
+6. Run `make build`. It stops when a service has a weak sandbox, when a file of the
+   base would be hidden, or when `SECURITY.md` does not name a changed kernel setting.
+
+The configuration of a module belongs into `/etc/gneis/NAME`, because `/etc` itself
+cannot be changed.
 
 ## Work on it
 
