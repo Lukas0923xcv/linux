@@ -1,8 +1,13 @@
 #!/usr/bin/env python3
-"""Turns the output of the Yocto build into a signed, bootable disk image and signed modules.
+"""Turns the output of the Yocto build into signed images.
 
-usage: assemble --profile vm --input DIR --output DIR --keys DIR [--tools DIR]
+usage: assemble --input DIR --output DIR --keys DIR [--tools DIR]
                 [--test-version VERSION [--test-failure SERVICE]]
+
+It makes the disk of a virtual machine, the USB stick that installs a physical one, and
+in the directory "server" everything for the update server: both systems and the modules.
+That directory keeps the files of earlier versions, so that a system can still add a
+module that fits.
 
 The input directory is the one Yocto puts its images in. This step is separate
 from the build because it is the one that signs, and the build must never see a
@@ -13,14 +18,12 @@ The kernel image contains the root hash, and with it the kernel checks every
 block of the root file system. A module has the same kind of protection, with a
 signature that fits the certificate in the kernel.
 
-The directory "server" in the output is for the update server, as it is. It keeps
-the files of earlier versions, so that a system can still add a module that fits.
-
 The tests need other versions to update to. --test-version makes the files for the
 server with another number and nothing else changed. --test-failure is for a version
 that does not work: this service fails in it.
 """
 import argparse
+import dataclasses
 import glob
 import hashlib
 import io
@@ -41,8 +44,17 @@ from modulefiles import module_files  # noqa: E402
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 MB = 1024 * 1024
 ESP_SIZE = 40 * MB
+# Room for two boot images with microcode. FAT32 needs about as much on a disk that has
+# sectors of 4096 bytes.
+METAL_ESP_SIZE = 300 * MB
 ROOT_SIZE = 48 * MB
 VERITY_SIZE = 1 * MB
+SETTINGS_SIZE = 4 * MB
+# Where Yocto puts the kernel of each profile, below the directory with the images.
+KERNEL = {'vm': '', 'metal': 'kernel-metal', 'installer': 'kernel-installer'}
+SUFFIX = '-gneis-x86-64.rootfs.tar'
+# The type of a partition with files, which every desktop system shows.
+BASIC_DATA = 'ebd0a0a2-b9e5-4433-87c0-68b6b72699c7'
 
 
 def run(*command):
@@ -52,39 +64,46 @@ def run(*command):
     return result.stdout
 
 
-def unpack_tools(archive, directory):
-    """The programs built by the recipe gneis-tools-native."""
-    with tarfile.open(archive) as tar:
-        tar.extractall(directory, filter='tar')
-    return directory
+def read(*path):
+    with open(os.path.join(*path), 'rb') as f:
+        return f.read()
 
 
-def change_version(source, target, old, new):
-    """Copies a tar file with another version number in it."""
-    places = re.compile(r'usr/lib/(os-release|extension-release\.d/[^/]+|gneis/modules/[^/]+/version)$')
+def write(content, *path):
+    file = os.path.join(*path)
+    os.makedirs(os.path.dirname(file), exist_ok=True)
+    with open(file, 'wb') as f:
+        f.write(content)
+    return file
+
+
+def copy_tar(source, target, change, wanted=None, files=None, date=0):
+    """Copies a tar file. change() gets the path and the content of each file and returns
+    the new content. "wanted" are the paths to copy, by default all. "files" has more files
+    for the copy: a dictionary from path to content."""
     with tarfile.open(source) as archive, tarfile.open(target, 'w') as out:
+        there = {''}
         for member in archive:
-            content = archive.extractfile(member).read() if member.isfile() else None
-            if content is not None and places.match(member.name.removeprefix('./')):
-                content = content.replace(old.encode(), new.encode())
+            name = member.name.removeprefix('./').rstrip('/')
+            if wanted is not None and name not in wanted:
+                continue
+            there.add(name)
+            content = change(name, archive.extractfile(member).read()) if member.isfile() else None
+            if content is not None:
                 member.size = len(content)
             out.addfile(member, io.BytesIO(content) if content is not None else None)
-    return target
 
-
-def add_files(source, target, files, date):
-    """Copies a tar file and adds files to it: a dictionary from path to content."""
-    shutil.copyfile(source, target)
-    with tarfile.open(target, 'a') as out:
-        there = {name.removeprefix('./') for name in out.getnames()}
-        for path, content in files.items():
-            directory = os.path.dirname(path)
-            if directory not in there:
-                there.add(directory)
-                member = tarfile.TarInfo('./' + directory)
+        def directory(path):
+            if path not in there:
+                directory(os.path.dirname(path))
+                there.add(path)
+                member = tarfile.TarInfo('./' + path)
                 member.type, member.mode, member.mtime = tarfile.DIRTYPE, 0o755, date
                 out.addfile(member)
-            member = tarfile.TarInfo('./' + path)
+
+        for name, content in (files or {}).items():
+            directory(os.path.dirname(name))
+            member = tarfile.TarInfo('./' + name)
             member.size, member.mode, member.mtime = len(content), 0o644, date
             out.addfile(member, io.BytesIO(content))
     return target
@@ -118,16 +137,82 @@ def command_line(*extra):
     return ' '.join(words)
 
 
+def partition(kind, file, size, **settings):
+    """The definition of a partition of exactly this size, with a copy of this file."""
+    return {'Type': kind, 'CopyBlocks': file, 'SizeMinBytes': size, 'SizeMaxBytes': size, **settings}
+
+
+def definition(settings):
+    return '[Partition]\n' + ''.join(f'{key}={value}\n' for key, value in settings.items())
+
+
+def tree_size(size):
+    """Size of the hash tree for this many bytes, with one block for its header."""
+    blocks, total = size // 4096, 1
+    while blocks > 1:
+        blocks = (blocks + 127) // 128
+        total += blocks
+    return total * 4096
+
+
+def replace(directory, name, source):
+    """Copies a file whose name has the version and the root hash. A new build of the
+    same version takes the place of the last one, which had another root hash."""
+    target = os.path.join(directory, name)
+    start, _, rest = name.rpartition('_')
+    for old in glob.glob(os.path.join(glob.escape(directory), f'{start}_*.{rest.partition(".")[2]}')):
+        os.rename(old, target)
+    shutil.copyfile(source, target)
+    return target
+
+
+@dataclasses.dataclass
+class System:
+    """A bootable system of one profile, as files."""
+    profile: str
+    tar: str  # what Yocto made
+    label: str  # the name of its partitions
+    root: str  # the file system
+    tree: str  # its hash tree
+    root_uuid: str
+    tree_uuid: str
+    esp: str  # a directory with everything for the boot partition
+    boot_image: str  # one of the files in it
+
+    def partitions(self, root, tree, root_size=ROOT_SIZE, tree_size=VERITY_SIZE):
+        return [partition('root-x86-64', root, root_size, Label=self.label, UUID=self.root_uuid, ReadOnly='yes'),
+                partition('root-x86-64-verity', tree, tree_size, Label=self.label, UUID=self.tree_uuid, ReadOnly='yes')]
+
+
 class Assembler:
-    def __init__(self, work, keys, version, profile):
-        self.work, self.keys, self.version, self.profile = work, keys, version, profile
-        self.next_keys = os.path.join(keys, 'next')
+    def __init__(self, options, work):
+        self.source, self.keys = os.path.abspath(options.input), os.path.abspath(options.keys)
+        self.next_keys = os.path.join(self.keys, 'next')
+        self.work, self.compression = work, options.compression
+        self.test_version, self.test_failure = options.test_version, options.test_failure
+        _, release, date = os_release(os.path.join(self.source, 'gneis-image-vm' + SUFFIX))
+        self.version = self.test_version or release['VERSION_ID']
+        # The same input has to give the same image, so nothing uses the clock, not even a
+        # signature. FAT knows no date before 1980.
+        self.date = max(date, 315532800)
+        os.environ.update(TZ='UTC', LC_ALL='C.UTF-8', SOURCE_DATE_EPOCH=str(self.date))
+        self.tools = options.tools
+        if not self.tools:
+            # The programs built by the recipe gneis-tools-native.
+            self.tools = os.path.join(work, 'tools')
+            with tarfile.open(os.path.join(self.source, 'gneis-tools.tar')) as tar:
+                tar.extractall(self.tools, filter='tar')
+        paths = [os.path.join(self.tools, d) for d in ('usr/bin/python3-native', 'usr/bin', 'usr/sbin')]
+        os.environ['PATH'] = os.pathsep.join(paths + [os.environ['PATH']])
 
-    def path(self, *parts):
-        return os.path.join(self.work, *parts)
-
-    def uuid(self, name):
-        return make_uuid(self.version, self.profile, name)
+        # A new version brings its own boot loader and the keys for the firmware, see
+        # /usr/lib/gneis/update.sh.
+        loader = self.sign_for_boot(os.path.join(self.source, 'systemd-bootx64.efi'),
+                                    os.path.join(work, 'systemd-bootx64.efi'))
+        self.boot_files = {'systemd-bootx64.efi': read(loader), 'loader.conf': read(REPO, 'image', 'loader.conf')}
+        for name in ('PK.auth', 'KEK.auth', 'db.auth'):
+            keys = self.next_keys if os.path.isdir(self.next_keys) else self.keys
+            self.boot_files[name] = read(keys, name)
 
     def signing_options(self, name, keys=None):
         return ['--private-key', os.path.join(keys or self.keys, f'{name}.key'),
@@ -142,119 +227,186 @@ class Assembler:
                 source = target
         return target
 
-    def repart(self, name, partitions, *options):
-        """Makes a disk with these partitions and returns what systemd-repart says about them."""
-        definitions = self.path(name + '.d')
-        os.makedirs(definitions)
-        for number, settings in enumerate(partitions, 1):
-            with open(os.path.join(definitions, f'{number:02}.conf'), 'w', encoding='utf-8') as f:
-                f.write('[Partition]\n' + ''.join(f'{key}={value}\n' for key, value in settings.items()))
-        disk = self.path(name)
-        output = run('systemd-repart', '--empty=create', '--size=auto', '--offline=yes', '--dry-run=no', '--no-pager',
-                     '--seed=' + self.uuid('disk'), '--definitions=' + definitions, '--json=short', *options, disk)
-        return disk, json.loads(output)
+    def sign_driver(self, name, content):
+        """The kernel accepts only modules with a signature. Its own program makes them."""
+        if not name.endswith('.ko'):
+            return content
+        algorithm = re.search(rb'^CONFIG_MODULE_SIG_HASH="(\w+)"$', read(self.source, 'kernel-config'), re.M).group(1)
+        file = write(content, self.work, 'module.ko')
+        run('env', 'LD_LIBRARY_PATH=' + os.path.join(self.tools, 'usr/lib'), os.path.join(self.source, 'sign-file'),
+            algorithm.decode(), os.path.join(self.keys, 'module.key'), os.path.join(self.keys, 'module.crt'), file)
+        return read(file)
 
-    def verity(self, root):
+    def input_tar(self, image):
+        """What Yocto made, for a test with another version number in it."""
+        tar = os.path.join(self.source, image + SUFFIX)
+        text, release, _ = os_release(tar)
+        if not self.test_version:
+            return tar, text
+        places = re.compile(r'usr/lib/(os-release|extension-release\.d/[^/]+|gneis/modules/[^/]+/version)$')
+        old, new = release['VERSION_ID'].encode(), self.test_version.encode()
+
+        def change(name, content):
+            return content.replace(old, new) if places.match(name) else content
+
+        tar = copy_tar(tar, os.path.join(self.work, image + '.tar'), change)
+        return tar, os_release(tar)[0]
+
+    def repart(self, disk, partitions, *options):
+        """Makes a disk with these partitions and returns what systemd-repart says about them."""
+        for number, settings in enumerate(partitions, 1):
+            write(definition(settings).encode(), disk + '.d', f'{number:02}.conf')
+        seed = make_uuid(self.version, os.path.relpath(disk, self.work), 'disk')
+        output = run('systemd-repart', '--empty=create', '--size=auto', '--offline=yes', '--dry-run=no', '--no-pager',
+                     '--seed=' + seed, '--definitions=' + disk + '.d', '--json=short', *options, disk)
+        return json.loads(output)
+
+    def erofs(self, tar, file):
+        run('mkfs.erofs', f'-z{self.compression}', '-C65536', '--quiet', '--tar=f', f'-T{self.date}',
+            '-U', make_uuid(self.version, os.path.relpath(file, self.work)), file, tar)
+        return file
+
+    def fat(self, directory, file, size, label, *options):
+        """A file system with everything in a directory."""
+        for parent, _, files in os.walk(directory, topdown=False):
+            for entry in (*files, '.'):
+                os.utime(os.path.join(parent, entry), (self.date, self.date))
+        run('mkfs.vfat', '-C', '-S', '512', *options, '--invariant', '-n', label,
+            '-i', make_uuid(self.version, os.path.relpath(file, self.work))[:8], file, str(size // 1024))
+        run('mcopy', '-i', file, '-s', '-m', *(os.path.join(directory, entry) for entry in sorted(os.listdir(directory))), '::')
+        return file
+
+    def verity(self, root, label):
         """Makes the hash tree for the root file system. Returns the partition with
         the tree, the IDs of both partitions and the table for the kernel."""
-        common = {'Type': 'root-x86-64', 'VerityMatchKey': 'root', 'Label': f'gneis_{self.version}'}
-        _, partitions = self.repart('verity.raw', [
+        disk = root + '.verity.raw'
+        common = {'Type': 'root-x86-64', 'VerityMatchKey': 'root', 'Label': label}
+        partitions = self.repart(disk, [
             common | {'Verity': 'data', 'CopyBlocks': root, 'SplitName': 'data'},
             common | {'Type': 'root-x86-64-verity', 'Verity': 'hash', 'SplitName': 'hash', 'SizeMinBytes': VERITY_SIZE},
         ], '--split=yes')
         root_hash = partitions[0]['roothash']
-        tree = self.path('verity.hash.raw')
-        with open(tree, 'rb') as f:
-            fields = struct.unpack('<8sII16s32sIIQH6s256s', f.read(344))
+        tree = disk.removesuffix('.raw') + '.hash.raw'
+        fields = struct.unpack('<8sII16s32sIIQH6s256s', read(tree)[:344])
         magic, _, _, _, algorithm, data_block, hash_block, blocks, salt_size, _, salt = fields
         assert magic == b'verity\0\0' and algorithm.rstrip(b'\0') == b'sha256' and data_block == hash_block == 4096
         assert blocks * data_block == os.path.getsize(root)
         # systemd's rule: the root hash is the ID of the two partitions.
-        data_uuid, hash_uuid = (str(uuid.UUID(root_hash[i:i + 32])) for i in (0, 32))
-        table = (f'root,,,ro,0 {blocks * 8} verity 1 PARTUUID={data_uuid} PARTUUID={hash_uuid} 4096 4096 '
+        root_uuid, tree_uuid = (str(uuid.UUID(root_hash[i:i + 32])) for i in (0, 32))
+        table = (f'root,,,ro,0 {blocks * 8} verity 1 PARTUUID={root_uuid} PARTUUID={tree_uuid} 4096 4096 '
                  f'{blocks} 1 sha256 {root_hash} {salt[:salt_size].hex()} 1 panic_on_corruption')
-        return tree, data_uuid, hash_uuid, table
+        return tree, root_uuid, tree_uuid, table
 
-    def disk(self, root, tree, data_uuid, hash_uuid, date):
-        """The disk image. The second pair of partitions and /var are created at the first start."""
-        # systemd-repart makes no boot partition below 100 MB, so it gets a finished one.
-        # One sector per cluster keeps it FAT32, which UEFI requires, at this size.
-        for directory, _, files in os.walk(self.path('esp'), topdown=False):
-            for entry in (*files, '.'):
-                os.utime(os.path.join(directory, entry), (date, date))
-        esp = self.path('esp.img')
-        run('mkfs.vfat', '-C', '-F', '32', '-S', '512', '-s', '1', '--invariant', '-i',
-            self.uuid('esp')[:8], '-n', 'ESP', esp, str(ESP_SIZE // 1024))
-        run('mcopy', '-i', esp, '-s', '-m', *(self.path('esp', entry) for entry in sorted(os.listdir(self.path('esp')))), '::')
+    def system(self, profile, files, loader_conf):
+        """Makes the root file system with these files in it, and what starts it."""
+        tar, release = self.input_tar(f'gneis-image-{profile}')
+        assert f'\nVARIANT_ID={profile}\n' in release, f'{tar} was built for another profile'
+        work = os.path.join(self.work, profile)
+        os.makedirs(work)
+        if self.test_failure:
+            files = files | {f'usr/lib/systemd/system/{self.test_failure}.d/99-test.conf':
+                             b'[Service]\nExecStart=\nExecStart=/usr/bin/false\n'}
+        root = self.erofs(copy_tar(tar, os.path.join(work, 'root.tar'), self.sign_driver, files=files, date=self.date),
+                          os.path.join(work, 'root.erofs'))
+        label = ('installer' if profile == 'installer' else 'gneis') + '_' + self.version
+        tree, root_uuid, tree_uuid, table = self.verity(root, label)
 
-        def partition(kind, file, size, **settings):
-            return {'Type': kind, 'CopyBlocks': file, 'SizeMinBytes': size, 'SizeMaxBytes': size, **settings}
+        if profile == 'installer':  # in the menu of the boot loader
+            release = release.replace('PRETTY_NAME="Gneis', 'PRETTY_NAME="Gneis installer')
+        esp = os.path.join(work, 'esp')
+        for target in ('EFI/BOOT/BOOTX64.EFI', 'EFI/systemd/systemd-bootx64.efi'):
+            write(self.boot_files['systemd-bootx64.efi'], esp, target)
+        write(loader_conf, esp, 'loader/loader.conf')
+        for name in ('PK.auth', 'KEK.auth', 'db.auth'):
+            write(self.boot_files[name], esp, 'loader/keys/auto', name)
+        run('ukify', 'build', '--linux', os.path.join(self.source, KERNEL[profile], 'bzImage'), '--stub',
+            os.path.join(self.source, 'linuxx64.efi.stub'),
+            '--os-release', '@' + write(release.encode(), work, 'os-release'),
+            '--cmdline', command_line(f'dm-mod.create="{table}"',
+                                      f'dm-mod.waitfor=PARTUUID={root_uuid},PARTUUID={tree_uuid}',
+                                      'root=/dev/dm-0', 'rootfstype=erofs', 'ro'),
+            '--output', os.path.join(work, 'unsigned.efi'))
+        # The kernel in it gets no signature of its own, otherwise it could be taken out of
+        # the image and started with any command line.
+        os.makedirs(os.path.join(esp, 'EFI/Linux'))
+        boot_image = self.sign_for_boot(os.path.join(work, 'unsigned.efi'),
+                                        os.path.join(esp, 'EFI/Linux', f'gneis_{self.version}.efi'))
+        return System(profile, tar, label, root, tree, root_uuid, tree_uuid, esp, boot_image)
 
-        label = f'gneis_{self.version}'
-        return self.repart('disk.raw', [
-            partition('esp', esp, ESP_SIZE, Label='esp'),
-            partition('root-x86-64', root, ROOT_SIZE, Label=label, UUID=data_uuid, ReadOnly='yes'),
-            partition('root-x86-64-verity', tree, VERITY_SIZE, Label=label, UUID=hash_uuid, ReadOnly='yes'),
-        ])[0]
+    def installed_system(self, profile):
+        """The system of a virtual or a physical machine."""
+        files = {'usr/lib/gneis/boot/' + name: content for name, content in self.boot_files.items()}
+        return self.system(profile, files, self.boot_files['loader.conf'])
 
-    def module(self, name, files):
-        """A disk image with a file system, its hash tree and the signature of the root hash."""
+    def boot_partition(self, system):
+        # systemd-repart makes none below 100 MB, so it gets a finished one. One sector
+        # per cluster keeps it FAT32, which UEFI requires, at this size.
+        return partition('esp', self.fat(system.esp, system.esp + '.img', ESP_SIZE, 'ESP', '-F', '32', '-s', '1'),
+                         ESP_SIZE, Label='esp')
+
+    def disk(self, system):
+        """The disk of a virtual machine. The second pair of partitions and /var are created
+        at the first start."""
+        disk = os.path.join(self.work, 'vm.raw')
+        self.repart(disk, [self.boot_partition(system), *system.partitions(system.root, system.tree)])
+        return disk
+
+    def stick(self, system):
+        """The USB stick that installs this system. It has a small partition of its own for
+        gneis.conf, because no desktop system shows a boot partition."""
+        place = 'usr/lib/gneis/install/'
+        files = {place + 'root.raw': read(system.root), place + 'verity.raw': read(system.tree),
+                 # bootctl takes the boot loader from here.
+                 'usr/lib/systemd/boot/efi/systemd-bootx64.efi': self.boot_files['systemd-bootx64.efi']}
+        for directory, _, names in os.walk(system.esp):
+            for name in names:
+                path = os.path.join(directory, name)
+                files[place + 'esp/' + os.path.relpath(path, system.esp)] = read(path)
+        esp = {'Type': 'esp', 'Label': 'esp', 'Format': 'vfat',
+               'SizeMinBytes': METAL_ESP_SIZE, 'SizeMaxBytes': METAL_ESP_SIZE}
+        for number, settings in enumerate([esp, *system.partitions(f'/{place}root.raw', f'/{place}verity.raw')], 1):
+            files[f'{place}repart.d/{number:02}.conf'] = definition(settings).encode()
+
+        installer = self.system('installer', files, read(REPO, 'image', 'loader-installer.conf'))
+        disk = os.path.join(self.work, 'installer.raw')
+        with tarfile.open(system.tar) as tar:
+            template = tar.extractfile('./usr/lib/gneis/gneis.conf.example').read()
+        write(template, self.work, 'settings', 'gneis.conf')
+        settings = self.fat(os.path.join(self.work, 'settings'), disk + '.settings', SETTINGS_SIZE, 'GNEIS')
+        sizes = os.path.getsize(installer.root), os.path.getsize(installer.tree)
+        self.repart(disk, [self.boot_partition(installer),
+                           *installer.partitions(installer.root, installer.tree, *sizes),
+                           partition(BASIC_DATA, settings, SETTINGS_SIZE, Label='settings')])
+        return disk
+
+    def module(self, name, systems):
+        """A disk image with what the module has on top of the systems, its hash tree and the
+        signature of the root hash."""
+        tar, _ = self.input_tar(f'gneis-module-{name}')
+        added, problems = module_files(*(system.tar for system in systems), tar)
+        if problems:
+            sys.exit(f'assemble: {name}: ' + '\n  '.join(['', *problems[:20]]).strip())
+        wanted = set(added)
+        for path in added:
+            while '/' in path:
+                path = path.rpartition('/')[0]
+                wanted.add(path)
+        file = os.path.join(self.work, f'module-{name}')
+        files = self.erofs(copy_tar(tar, file + '.tar', self.sign_driver, wanted), file + '.erofs')
         size = os.path.getsize(files)
         common = {'VerityMatchKey': 'root', 'Label': f'{name}_{self.version}'}
-        return self.repart(name + '.raw', [
+        self.repart(file + '.raw', [
             common | {'Type': 'root-x86-64', 'Verity': 'data', 'CopyBlocks': files,
                       'SizeMinBytes': size, 'SizeMaxBytes': size},
             common | {'Type': 'root-x86-64-verity', 'Verity': 'hash',
                       'SizeMinBytes': tree_size(size), 'SizeMaxBytes': tree_size(size)},
             common | {'Type': 'root-x86-64-verity-sig', 'Verity': 'signature'},
-        ], *self.signing_options('module'))[0]
-
-
-def replace(directory, name, source):
-    """Copies a file whose name has the version and the root hash. A new build of the
-    same version takes the place of the last one, which had another root hash."""
-    target = os.path.join(directory, name)
-    start, _, rest = name.rpartition('_')
-    for old in glob.glob(os.path.join(glob.escape(directory), f'{start}_*.{rest.partition(".")[2]}')):
-        os.rename(old, target)
-    shutil.copyfile(source, target)
-    return target
-
-
-def tree_size(size):
-    """Size of the hash tree for this many bytes, with one block for its header."""
-    blocks, total = size // 4096, 1
-    while blocks > 1:
-        blocks = (blocks + 127) // 128
-        total += blocks
-    return total * 4096
-
-
-def copy_added(base_tar, module_tar, target, sign):
-    """Writes a tar with what the module has on top of the base. sign() gets the content
-    of each kernel module and returns it with a signature."""
-    added, problems = module_files(base_tar, module_tar)
-    if problems:
-        sys.exit(f'assemble: {os.path.basename(module_tar)}: ' + '\n  '.join(['', *problems[:20]]).strip())
-    wanted = set(added)
-    for name in added:
-        while '/' in name:
-            name = name.rpartition('/')[0]
-            wanted.add(name)
-    with tarfile.open(module_tar) as source, tarfile.open(target, 'w') as out:
-        for member in source:
-            if member.name.removeprefix('./').rstrip('/') not in wanted:
-                continue
-            content = source.extractfile(member).read() if member.isfile() else None
-            if member.name.endswith('.ko'):
-                content = sign(content)
-                member.size = len(content)
-            out.addfile(member, io.BytesIO(content) if content is not None else None)
+        ], *self.signing_options('module'))
+        return file + '.raw'
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument('--profile', required=True, choices=('vm',))
     parser.add_argument('--input', required=True)
     parser.add_argument('--output', required=True)
     parser.add_argument('--keys', required=True)
@@ -266,114 +418,25 @@ def main():
     if options.test_failure and not options.test_version:
         parser.error('--test-failure is only for a test version')
 
-    source = os.path.abspath(options.input)
-    output = os.path.abspath(options.output)
-    root_tar = os.path.join(source, f'gneis-image-{options.profile}-gneis-x86-64.rootfs.tar')
-    release_text, release, date = os_release(root_tar)
-    # The same input has to give the same image, so the clock is not used. FAT
-    # knows no date before 1980.
-    date = max(date, 315532800)
-    os.environ.update(TZ='UTC', LC_ALL='C.UTF-8', SOURCE_DATE_EPOCH=str(date))
-    version, profile = release['VERSION_ID'], release['VARIANT_ID']
-    if profile != options.profile:
-        sys.exit(f'assemble: {root_tar} was built for the profile "{profile}"')
-    os.makedirs(output, exist_ok=True)
-
     # The container is thrown away after the run, and this directory with it.
-    work = tempfile.mkdtemp(prefix='assemble-')
-
-    def input_tar(name):
-        tar = os.path.join(source, name)
-        if not options.test_version:
-            return tar
-        return change_version(tar, os.path.join(work, name), release['VERSION_ID'], options.test_version)
-
-    if options.test_version:
-        root_tar = input_tar(os.path.basename(root_tar))
-        release_text, version = os_release(root_tar)[0], options.test_version
-    build = Assembler(work, os.path.abspath(options.keys), version, profile)
-    path = build.path
-
-    tools = options.tools or unpack_tools(os.path.join(source, 'gneis-tools.tar'), path('tools'))
-    paths = [os.path.join(tools, d) for d in ('usr/bin/python3-native', 'usr/bin', 'usr/sbin')]
-    os.environ['PATH'] = os.pathsep.join(paths + [os.environ['PATH']])
-
-    def erofs(name, tar):
-        file = path(name + '.erofs')
-        run('mkfs.erofs', f'-z{options.compression}', '-C65536', '--quiet', '--tar=f',
-            f'-T{date}', '-U', build.uuid(name + '-fs'), file, tar)
-        return file
-
-    # A new version brings its own boot loader and the keys for the firmware, see
-    # /usr/lib/gneis/update.sh.
-    loader = build.sign_for_boot(os.path.join(source, 'systemd-bootx64.efi'), path('systemd-bootx64.efi'))
-    boot_files = {'systemd-bootx64.efi': loader, 'loader.conf': os.path.join(REPO, 'image', 'loader.conf')}
-    for name in ('PK.auth', 'KEK.auth', 'db.auth'):
-        boot_files[name] = os.path.join(build.next_keys if os.path.isdir(build.next_keys) else build.keys, name)
-    extra = {}
-    for name, file in boot_files.items():
-        with open(file, 'rb') as f:
-            extra['usr/lib/gneis/boot/' + name] = f.read()
-    if options.test_failure:
-        extra[f'usr/lib/systemd/system/{options.test_failure}.d/99-test.conf'] = (
-            b'[Service]\nExecStart=\nExecStart=/usr/bin/false\n')
-    root = erofs('root', add_files(root_tar, path('root.tar'), extra, date))
-    tree, data_uuid, hash_uuid, table = build.verity(root)
-
-    with open(path('os-release'), 'w', encoding='utf-8') as f:
-        f.write(release_text)
-    os.makedirs(path('esp', 'EFI', 'Linux'))
-    for name, target in (('systemd-bootx64.efi', 'EFI/BOOT/BOOTX64.EFI'),
-                         ('systemd-bootx64.efi', 'EFI/systemd/systemd-bootx64.efi'),
-                         ('loader.conf', 'loader/loader.conf'),
-                         ('PK.auth', 'loader/keys/auto/PK.auth'),
-                         ('KEK.auth', 'loader/keys/auto/KEK.auth'),
-                         ('db.auth', 'loader/keys/auto/db.auth')):
-        os.makedirs(os.path.dirname(path('esp', target)), exist_ok=True)
-        shutil.copyfile(boot_files[name], path('esp', target))
-    run('ukify', 'build', '--linux', os.path.join(source, 'bzImage'), '--stub',
-        os.path.join(source, 'linuxx64.efi.stub'), '--os-release', '@' + path('os-release'),
-        '--cmdline', command_line(f'dm-mod.create="{table}"',
-                                  f'dm-mod.waitfor=PARTUUID={data_uuid},PARTUUID={hash_uuid}',
-                                  'root=/dev/dm-0', 'rootfstype=erofs', 'ro'),
-        '--output', path('unsigned.efi'))
-    # The kernel in it gets no signature of its own, otherwise it could be taken out of
-    # the image and started with any command line.
-    uki = build.sign_for_boot(path('unsigned.efi'), path('esp', 'EFI', 'Linux', f'gneis_{version}.efi'))
-
-    server = os.path.join(output, 'server')
+    build = Assembler(options, tempfile.mkdtemp(prefix='assemble-'))
+    server = os.path.join(os.path.abspath(options.output), 'server')
     os.makedirs(server, exist_ok=True)
-    label = f'gneis-{profile}_{version}'
-    # systemd-sysupdate leaves out the dashes when it writes a UUID into the name of a
-    # downloaded file, and the names on the signed list have to be the same.
-    data_name, hash_name = (value.replace('-', '') for value in (data_uuid, hash_uuid))
-    files = [replace(server, f'{label}_{data_name}.root.raw', root),
-             replace(server, f'{label}_{hash_name}.verity.raw', tree),
-             os.path.join(server, f'{label}.efi')]
-    shutil.copyfile(uki, files[-1])
-
+    systems = [build.installed_system(profile) for profile in ('vm', 'metal')]
+    files = []
+    for system in systems:
+        # systemd-sysupdate leaves out the dashes when it writes a UUID into the name of a
+        # downloaded file, and the names on the signed list have to be the same.
+        label = f'gneis-{system.profile}_{build.version}'
+        files += [replace(server, f'{label}_{system.root_uuid.replace("-", "")}.root.raw', system.root),
+                  replace(server, f'{label}_{system.tree_uuid.replace("-", "")}.verity.raw', system.tree),
+                  shutil.copyfile(system.boot_image, os.path.join(server, f'{label}.efi'))]
     if not options.test_version:
-        files.append(os.path.join(output, f'gneis-{profile}-{version}.raw'))
-        shutil.copyfile(build.disk(root, tree, data_uuid, hash_uuid, date), files[-1])
-
-    # The kernel accepts only modules with a signature. Its own program makes them.
-    with open(os.path.join(source, 'kernel-config-gneis-x86-64'), encoding='utf-8') as f:
-        algorithm = re.search(r'^CONFIG_MODULE_SIG_HASH="(\w+)"$', f.read(), re.M).group(1)
-
-    def sign(content):
-        file = path('module.ko')
-        with open(file, 'wb') as f:
-            f.write(content)
-        run('env', 'LD_LIBRARY_PATH=' + os.path.join(tools, 'usr/lib'), os.path.join(source, 'sign-file'), algorithm,
-            os.path.join(build.keys, 'module.key'), os.path.join(build.keys, 'module.crt'), file)
-        with open(file, 'rb') as f:
-            return f.read()
-
-    for tar in sorted(glob.glob(os.path.join(glob.escape(source), 'gneis-module-*-gneis-x86-64.rootfs.tar'))):
-        name = os.path.basename(tar).removeprefix('gneis-module-').removesuffix('-gneis-x86-64.rootfs.tar')
-        copy_added(root_tar, input_tar(os.path.basename(tar)), path(name + '.tar'), sign)
-        files.append(os.path.join(server, f'{name}_{version}.raw'))
-        shutil.copyfile(build.module(name, erofs(name, path(name + '.tar'))), files[-1])
+        for name, disk in (('vm', build.disk(systems[0])), ('installer', build.stick(systems[1]))):
+            files.append(shutil.copyfile(disk, os.path.join(options.output, f'gneis-{name}-{build.version}.raw')))
+    for tar in sorted(glob.glob(os.path.join(glob.escape(build.source), 'gneis-module-*' + SUFFIX))):
+        name = os.path.basename(tar).removeprefix('gneis-module-').removesuffix(SUFFIX)
+        files.append(shutil.copyfile(build.module(name, systems), os.path.join(server, f'{name}_{build.version}.raw')))
     run(os.path.join(REPO, 'scripts', 'sign-list'), server, os.path.join(build.keys, 'update.key'))
 
     for file in files:

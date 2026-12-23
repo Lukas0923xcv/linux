@@ -48,18 +48,18 @@ version=$(sed -n 's/^DISTRO_VERSION = "\(.*\)"/\1/p' meta-gneis/conf/distro/gnei
 assemble() {
     local image=/work/images/gneis-vm-$version input=/work/build/tmp/deploy/images/gneis-x86-64
     scripts/container tools scripts/check-image "$input"
-    scripts/container sign scripts/assemble --profile vm --keys /keys --input "$input" --output /work/images
+    scripts/container sign scripts/assemble --keys /keys --input "$input" --output /work/images
     # QEMU is only in the test bench, so that it need not be compiled. The free
     # space takes no room in the file. The system uses all of it at the first start.
     scripts/container test bash -c '
         qemu-img convert -f raw -O qcow2 -c "$1.raw" "$1.qcow2" &&
         qemu-img resize -q "$1.qcow2" 8G' resize "$image"
     # The tests need a newer version, and one after that which does not work.
-    scripts/container sign scripts/assemble --profile vm --keys /keys --input "$input" --output /work/images/test \
+    scripts/container sign scripts/assemble --keys /keys --input "$input" --output /work/images/test \
         --test-version 99.0.0 --compression zstd,level=3
-    scripts/container sign scripts/assemble --profile vm --keys /keys --input "$input" --output /work/images/broken \
+    scripts/container sign scripts/assemble --keys /keys --input "$input" --output /work/images/broken \
         --test-version 99.0.1 --test-failure gneis-power.service --compression zstd,level=3
-    ls -l "$work/images/gneis-vm-$version".* "$work/images/server"
+    ls -l "$work/images/gneis-"*"-$version".* "$work/images/server"
 }
 
 case ${1:-} in

@@ -67,7 +67,8 @@ results=$(printf '%s\n' "$work/tests/release-$version"-*/results.json | tail -1)
 step "Release"
 out=$work/release/$version server=$work/release/server
 mkdir -p "$out" "$server"
-cp "$work/images/gneis-vm-$version.qcow2" "$work/images/cves.txt" "$work/images/cves.json" "$out"
+cp "$work/images/gneis-vm-$version.qcow2" "$work/images/gneis-installer-$version.raw" \
+    "$work/images/cves.txt" "$work/images/cves.json" "$out"
 cp "$results" "$out/test-results.json"
 for file in "$work"/build/tmp/deploy/images/gneis-x86-64/gneis-*-gneis-x86-64.rootfs.spdx.json; do
     name=${file##*/}

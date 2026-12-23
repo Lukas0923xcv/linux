@@ -1,4 +1,4 @@
-"""What the image of a module has on top of the base, for assemble and check-image."""
+"""What the image of a module has on top of the systems, for assemble and check-image."""
 import hashlib
 import tarfile
 
@@ -19,9 +19,12 @@ def entries(archive):
     return result
 
 
-def compare(base, module):
-    """Returns the paths that only the module has, and a list of what must not be."""
-    added, problems = [], []
+def compare(base, metal, module):
+    """Returns the paths that only the module has, and a list of what must not be. The image
+    is the one for virtual machines with the module in it, and with the kernel modules for
+    physical ones."""
+    added, problems = [], [f'/{name} is only in the base' for name in sorted(base.keys() - module.keys())]
+    base = metal | base
     for name, (member, value) in sorted(module.items()):
         if name not in base:
             added.append(name)
@@ -31,10 +34,9 @@ def compare(base, module):
                 problems.append(f'/{name} is setuid or setgid')
         elif base[name][1] != value:
             problems.append(f'/{name} is not the same as in the base')
-    problems += [f'/{name} is only in the base' for name in sorted(base.keys() - module.keys())]
     return added, problems
 
 
-def module_files(base_tar, module_tar):
-    with tarfile.open(base_tar) as base, tarfile.open(module_tar) as module:
-        return compare(entries(base), entries(module))
+def module_files(base_tar, metal_tar, module_tar):
+    with tarfile.open(base_tar) as base, tarfile.open(metal_tar) as metal, tarfile.open(module_tar) as module:
+        return compare(entries(base), entries(metal), entries(module))
