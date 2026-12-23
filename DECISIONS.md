@@ -306,6 +306,14 @@ protocol, and a crash handler from a path that root can change. Both are common
 ways to turn a kernel bug into a root shell. Gneis builds the kernel with an empty
 helper path. A module that needs a driver names it in `modules-load.d`.
 
+### The question for the passphrase
+
+The program that asks for a passphrase on the consoles needs a `/sys` that is
+mounted writable. With a read-only one it takes the system for a container and asks
+only on the last console of the kernel command line, which is the screen. Nobody
+would see the question on the serial console. For this service every directory
+below `/sys` is mounted read-only instead.
+
 ### Units that are not there
 
 The image leaves out every unit of systemd that nothing in Gneis uses. The list is
