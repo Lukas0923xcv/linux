@@ -13,6 +13,7 @@ from bench import scenario
 from logs import certificate
 from vm import SLOW, sh
 
+MODULES = HEADLESS + 'UPDATE_URL=https://updates.gneis.test\n'
 # What the state of a system is made of, as commands that print one thing per line.
 STATE = {
     'files': r"find / \( -path /proc -o -path /sys -o -path /dev/pts \) -prune -o -print",
@@ -38,7 +39,7 @@ VOLATILE = re.compile(
 # directories, units that ran once, the slices that systemd made for its units, and
 # the message that it was not activated.
 UNTIL_RESTART = re.compile(
-    r'^files: \+ /run/(extensions|gneis/(lock|modules|problems)|systemd/(dissect-root|dynamic-uid|nspawn(/locks)?|sysext))$'
+    r'^files: \+ /run/(containerd|extensions|gneis/(lock|modules|problems)|netns|systemd/(dissect-root|dynamic-uid|nspawn(/locks)?|sysext))$'
     r'|^units: . (gneis-modules(-start)?|systemd-sysext|systemd-networkd-wait-online)\.service |^units: . network-online\.target '
     r'|^units: \+ system-\S+\.slice '
     r'|^control groups: \+ /sys/fs/cgroup/system\.slice/system-[^/]+\.slice$')
@@ -144,7 +145,82 @@ def upload(t, content, target):
     assert code == 0, text
 
 
-@scenario(start=False, settings=HEADLESS + 'UPDATE_URL=https://updates.gneis.test\n')
+def write(run, path, text):
+    run(f"cat >{path} <<'END'\n{text}END")
+
+
+def server_certificate(t, name, *hosts):
+    """A certificate from the authority of the test for a service in the VM, NAME.crt and NAME.key."""
+    certificate(t.vm.dir, name, '-CA', 'authority.crt', '-CAkey', 'authority.key',
+                '-addext', 'subjectAltName=' + ','.join(f'DNS:{host}' for host in hosts))
+
+
+def start_with_server(t, published):
+    """Starts the VM with an update server that it trusts. Returns the function that runs its commands."""
+    run = over_ssh(t)
+    certificates(t)
+    serve(t.vm)
+    start_server(t, 'authority', published)
+    t.vm.start()
+    with t.check('SSH opens', needed=True):
+        wait_for_port(t.vm, 22, 90)
+    run('mkdir -p /etc/gneis/certificates')
+    with open(os.path.join(t.vm.dir, 'authority.crt'), encoding='ascii') as f:
+        write(run, '/etc/gneis/certificates/test.crt', f.read())
+    run('gneis apply', 60)
+    run('systemctl is-system-running --wait || :', 60)
+    return run
+
+
+def used_memory(run):
+    total, available = map(int, run("awk '/MemTotal|MemAvailable/ { print $2 }' /proc/meminfo").split())
+    return round((total - available) / 1024)
+
+
+def check_services(run):
+    """Nothing failed, and systemd did not have to start anything a second time."""
+    text = run('gneis status')
+    assert 'Failed units  none' in text, text
+    services = run("systemctl show --property=Id,NRestarts '*.service'").strip().split('\n\n')
+    again = [text.split() for text in services if 'NRestarts=0' not in text and 'gneis-log.service' not in text]
+    assert services and not again, again
+
+
+def try_module(t, name, prepare, works, refused=None):
+    """Installs a module, sets it up, uses it, restarts the system, uses it again and removes it.
+    With what AppArmor has to refuse in between, see check_confinement()."""
+    run = start_with_server(t, os.path.join(os.path.dirname(t.run.image), 'server'))
+    before, memory = snapshot(run), used_memory(run)
+    with t.check(f'"gneis module add {name}" installs it', needed=True):
+        text = run(f'gneis module add --yes {name}', 180)
+        assert 'does not work' not in text and re.search(rf'^{name} +active ', run('gneis module list'), re.M), text
+    prepare(run)
+    works(run)
+    with t.check('all its services run'):
+        check_services(run)
+    t.measure(f'more RAM in use with {name}', used_memory(run) - memory, 'MB')
+    with t.check('AppArmor confines every service and refused nothing else'):
+        check_confinement(run, refused=refused)
+    run('systemctl reboot', check=False)
+    t.vm.restart()
+    with t.check('it is still active after a restart', needed=True):
+        wait_for_port(t.vm, 22, 90)
+        assert re.search(rf'^{name} +active ', run('gneis module list'), re.M)
+        text = run('systemctl is-system-running --wait || systemctl --failed --plain --no-legend', 60).strip()
+        assert text == 'running', text
+    works(run)
+    with t.check('all its services run, and AppArmor refused nothing else'):
+        check_services(run)
+        check_confinement(run, refused=refused)
+    # What the test let through the firewall is a setting and has nothing to do with the module.
+    for rule in run('gneis port').splitlines():
+        run(f'gneis port close {rule}')
+    run(f'gneis ssh enable --from {t.vm.subnet}', 60)
+    run(f'gneis module remove --yes {name}', 120)
+    check_removed(t, run, before)
+
+
+@scenario(start=False, settings=MODULES)
 def modules(t):
     """The example module: refused, downloaded, installed, used, restarted and removed."""
     vm, run = t.vm, over_ssh(t)

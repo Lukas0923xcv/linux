@@ -160,7 +160,7 @@ def podman(t):
         wait_for_port(vm, 8080, 60)
         assert page(vm, 8080) == 'second'
     with t.check('AppArmor confines every service and refused nothing else'):
-        check_confinement(run, programs=r'/usr/bin/(conmon|podman)', refused='gneis-podman-container')
+        check_confinement(run, programs=r'/usr/bin/(conmon|podman)', refused='profile="gneis-podman-container"')
 
     run('systemctl reboot', check=False)
     vm.restart()

@@ -62,9 +62,9 @@ def over_ssh(t):
 
 def check_confinement(run, programs=None, refused=None):
     """AppArmor refused nothing that a service needs, and every service has its profile.
-    A scenario can name programs without one, and a profile that has to refuse something."""
+    A scenario can name programs without one, and what has to be refused. Both are patterns."""
     log = run("journalctl -b -k -o cat --no-pager | grep 'apparmor=\"DENIED\"' | grep -v 'change_profile.*name=\"systemd\"' || :")
-    log = '\n'.join(line for line in log.splitlines() if not refused or f'profile="{refused}"' not in line)
+    log = '\n'.join(line for line in log.splitlines() if not refused or not re.search(refused, line))
     assert not log.strip(), log
     unconfined = run("""for i in /proc/[0-9]*; do
         read -r label <$i/attr/apparmor/current && [ -e $i/exe ] || continue
