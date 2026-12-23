@@ -9,7 +9,7 @@ Last change: 23.12.2026
 | 3 Hardening | finished | `9a77ddc` |
 | 4 Module system, podman | finished | `693f4ed` |
 | 5 Updates and rollback | finished | `684b4fc` |
-| 6 Remaining modules | in progress | |
+| 6 Remaining modules | finished | |
 | 7 `metal` profile and installer | in progress | |
 | 8 Full test run and docs | open | |
 
@@ -55,10 +55,21 @@ The RAM is that of a VM with 512 MB. With 1 GB it was 119 MB. Above 512 MB the k
 33 MB free, so that it can make huge pages of 2 MB, and counts less of the file cache as
 available. Stage 8 turns huge pages off.
 
+| Module | Size of the file | More RAM in use |
+|---|---|---|
+| `docker` | 52.7 MB | 54 MB without a container |
+| `k3s` | 91.4 MB | 415 MB with its own pods |
+| `nginx` | 1.7 MB | 9 MB |
+| `podman` | 24.4 MB | the whole system has 129 MB in use without a container |
+| `postgresql` | 8.3 MB | 40 MB |
+| `unbound` | 1.6 MB | 6 MB |
+| `wireguard` | 1.4 MB | 5 MB |
+| `example`, only for the tests | 1.1 MB | |
+
 ## Next step
 
-Stage 6: the modules are written and tested. They get into this branch next, and after them
-the parts for physical machines and the installer.
+Stage 7: the image for physical machines and the installer are written and tested. They get
+into this branch next.
 
 ## Known problems
 
