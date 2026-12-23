@@ -9,7 +9,8 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 cd "$root"
 
 # Prints the highest number that follows PREFIX in a tag, and the commit of this tag.
-# For a signed tag, the commit is on a second line that ends with ^{}.
+# For a signed tag, the commit is on a second line that ends with ^{}. Releases of k3s have
+# a second number, like 4+k3s1.
 newest_tag() { # URL PREFIX
     git ls-remote --tags "$1" "refs/tags/$2*" | awk -v prefix="refs/tags/$2" '
         {
@@ -19,26 +20,26 @@ newest_tag() { # URL PREFIX
         END {
             for (tag in commit) {
                 number = substr(tag, length(prefix) + 1)
-                if (number ~ /^[0-9]+$/) print number, commit[tag]
+                if (number ~ /^[0-9]+(\.[0-9]+)*(\+k3s[0-9]+)?$/) print number, commit[tag]
             }
-        }' | sort -n | tail -1
+        }' | sort -V | tail -1
 }
 
-# Sets "number" and "commit" to the newest release after OLD, which looks like v6.18.70.
-# The first server that answers decides.
-find_newest() { # OLD URL...
-    local old=$1 url
-    shift
+# Sets "number" and "commit" to the newest release of a series, such as v6.18. for the
+# release v6.18.70. The first server that answers decides.
+find_newest() { # OLD SERIES URL...
+    local old=$1 series=$2 url
+    shift 2
     number='' commit=''
     for url; do
-        read -r number commit < <(newest_tag "$url" "${old%.*}.") && break
+        read -r number commit < <(newest_tag "$url" "$series") && break
     done
     if [[ -z $commit ]]; then
-        echo "update-pins: no release like $old on $*" >&2
+        echo "update-pins: no release $series* on $*" >&2
         exit 1
     fi
-    if (( number < ${old##*.} )); then
-        echo "update-pins: $url only has ${old%.*}.$number, which is older than $old" >&2
+    if [[ $(printf '%s\n' "$number" "${old#"$series"}" | sort -V | tail -1) != "$number" ]]; then
+        echo "update-pins: $url only has $series$number, which is older than $old" >&2
         exit 1
     fi
 }
@@ -59,7 +60,7 @@ layers() {
             "    url: "*) url=${line#*: } ;;
             "    tag: "*)
                 tag=${line#*: }
-                find_newest "$tag" "$url"
+                find_newest "$tag" "${tag%.*}." "$url"
                 line="    tag: ${tag%.*}.$number"
                 ;;
             "    branch: "*)
@@ -82,35 +83,99 @@ layers() {
     printf %s "$text" >kas/gneis.yml
 }
 
+# SERIES is the part of the version that stays. Without it only the last number moves.
 recipe() { # FILE VARIABLE-WITH-VERSION VARIABLE-WITH-COMMIT TAG-PREFIX URL...
-    local file=$1 version=$2 revision=$3 prefix=$4 old name
+    local file=$1 version=$2 revision=$3 prefix=$4 old series name
     shift 4
     old=$(sed -n "s/^$version = \"\(.*\)\"$/\1/p" "$file")
-    find_newest "$prefix$old" "$@"
-    sed -i "s/^$version = .*/$version = \"${old%.*}.$number\"/; s/^$revision = .*/$revision = \"$commit\"/" "$file"
+    series=${SERIES:-${old%.*}.}
+    find_newest "$prefix$old" "$prefix$series" "$@"
+    sed -i "s/^$version = .*/$version = \"$series$number\"/; s/^$revision = .*/$revision = \"$commit\"/" "$file"
     name=${file##*/}
-    moved "${name%%[_.]*}" "$old" "${old%.*}.$number"
+    moved "${name%%[_.]*}" "$old" "$series$number"
 }
 
-# curl only repairs its newest release, which is an archive. Its checksum comes from GitHub, and
-# the build then compares it with the archive on curl.se.
-curl_release() {
-    local file=meta-gneis/recipes-support/curl/curl_%.bbappend url=https://github.com/curl/curl
-    local old new sum
-    old=$(sed -n 's/^PV:class-target = "\(.*\)"$/\1/p' "$file")
-    new=$(git ls-remote --tags "$url.git" 'refs/tags/curl-8_*' |
-        sed -n 's|.*refs/tags/curl-\([0-9_]*\)$|\1|p' | tr _ . | sort -V | tail -1)
-    sum=$(curl -fsSL "$url/releases/download/curl-${new//./_}/curl-$new.tar.xz" | sha256sum | cut -d ' ' -f 1)
-    sed -i "s/^PV:class-target = .*/PV:class-target = \"$new\"/; s/^CHECKSUM = .*/CHECKSUM = \"$sum\"/" "$file"
-    moved curl "$old" "$new"
+# Prints the highest version among the tags. EXPRESSION is for sed and takes it out of a tag.
+highest() { # URL PATTERN EXPRESSION
+    git ls-remote --tags "$1" "refs/tags/$2" | sed -n "s|.*refs/tags/$3$|\1|p" | tr _ . | sort -V | tail -1
+}
+
+# For sources that come as an archive. The recipe has its checksum.
+archive() { # FILE VARIABLE-WITH-VERSION NEW-VERSION URL
+    local file=$1 version=$2 new=$3 url=$4 old sum name
+    old=$(sed -n "s/^$version = \"\(.*\)\"$/\1/p" "$file")
+    if [[ $(printf '%s\n' "$new" "$old" | sort -V | tail -1) != "$new" ]]; then
+        echo "update-pins: found ${new:-nothing}, but $file has $old already" >&2
+        exit 1
+    fi
+    sum=$(curl -fsSL "$url" | sha256sum | cut -d ' ' -f 1)
+    sed -i "s/^$version = .*/$version = \"$new\"/; s/^CHECKSUM = .*/CHECKSUM = \"$sum\"/" "$file"
+    name=${file##*/}
+    moved "${name%%_*}" "$old" "$new"
+}
+
+# A release of k3s names the plugins that belong to it, and has an archive with its images.
+# For its libraries it takes a build, which writes a list of them.
+k3s() {
+    local file=meta-gneis/recipes-modules/k3s/k3s_1.37.bb url=https://github.com/k3s-io/k3s
+    local old new text plugins flannel sum list
+    old=$(sed -n 's/^RELEASE = "\(.*\)"$/\1/p' "$file")
+    find_newest "$old" "${old%.*}." "$url.git"
+    new=${old%.*}.$number
+    moved k3s "$old" "$new"
+    [[ $old != "$new" ]] || return 0
+
+    text=$(curl -fsSL "https://raw.githubusercontent.com/k3s-io/k3s/$commit/scripts/version.sh")
+    plugins=$(tag_in "$text" VERSION_CNIPLUGINS https://github.com/rancher/plugins.git)
+    flannel=$(tag_in "$text" VERSION_FLANNEL_PLUGIN https://github.com/flannel-io/cni-plugin.git)
+    sum=$(curl -fsSL "$url/releases/download/${new/+/%2B}/sha256sum-amd64.txt" |
+        sed -n 's/ .*k3s-airgap-images-amd64.tar.zst$//p')
+    if [[ -z $plugins || -z $flannel || -z $sum ]]; then
+        echo "update-pins: the release $new is not complete" >&2
+        exit 1
+    fi
+    sed -i "s/^RELEASE = .*/RELEASE = \"$new\"/; s/^SRCREV_k3s = .*/SRCREV_k3s = \"$commit\"/
+        s/^SRCREV_plugins = .*/SRCREV_plugins = \"$plugins\"/; s/^SRCREV_flannel = .*/SRCREV_flannel = \"$flannel\"/
+        s/^SRC_URI\[images.sha256sum\] = .*/SRC_URI[images.sha256sum] = \"$sum\"/" "$file"
+
+    scripts/build --shell 'bitbake -c update_modules k3s'
+    for list in meta-gneis/recipes-modules/k3s/k3s-go-mods.inc meta-gneis/recipes-modules/k3s/k3s-licenses.inc; do
+        cp "${GNEIS_WORK:-build}/build/tmp/deploy/go-modules/${list##*/}" "$list"
+    done
+}
+
+# Prints the commit of the tag that a variable in a script names.
+tag_in() { # SCRIPT VARIABLE URL
+    local tag
+    tag=$(sed -n "s/^$2=\"\(.*\)\"$/\1/p" <<<"$1")
+    git ls-remote "$3" "refs/tags/$tag" "refs/tags/$tag^{}" | tail -1 | cut -f 1
 }
 
 layers 2>&1
 recipe meta-gneis/recipes-kernel/linux/linux-gneis_6.18.bb LINUX_VERSION SRCREV_machine v \
     https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git https://github.com/gregkh/linux.git
 recipe meta-gneis/recipes-core/systemd/systemd-version.inc PV SRCREV v https://github.com/systemd/systemd.git
-curl_release
+# curl only repairs its newest release. The build compares the checksum with the archive on curl.se.
+new=$(highest https://github.com/curl/curl.git 'curl-8_*' 'curl-\([0-9_]*\)')
+archive meta-gneis/recipes-support/curl/curl_%.bbappend PV:class-target "$new" \
+    "https://github.com/curl/curl/releases/download/curl-${new//./_}/curl-$new.tar.xz"
 recipe meta-gneis/recipes-devtools/go/go-version.inc PV SRCREV go https://github.com/golang/go.git
 recipe meta-gneis/recipes-support/apparmor/apparmor_4.0.bb PV SRCREV v https://gitlab.com/apparmor/apparmor.git
 recipe meta-gneis/recipes-modules/podman/podman_%.bbappend PV SRCREV v https://github.com/containers/podman.git
 recipe meta-gneis/recipes-modules/podman/crun_%.bbappend PV SRCREV '' https://github.com/containers/crun.git
+# Docker only repairs its newest release. The daemon and the client belong together.
+docker=meta-gneis/recipes-modules/docker/docker-moby_%.bbappend
+SERIES=29. recipe $docker PV SRCREV_moby docker-v https://github.com/moby/moby.git
+SERIES=29. recipe $docker PV SRCREV_cli v https://github.com/docker/cli.git
+recipe meta-gneis/recipes-modules/docker/containerd_%.bbappend PV SRCREV v https://github.com/containerd/containerd.git
+recipe meta-gneis/recipes-modules/docker/runc_%.bbappend PV SRCREV v https://github.com/opencontainers/runc.git
+k3s
+SERIES=1. recipe meta-gneis/recipes-modules/unbound/unbound_%.bbappend PV SRCREV release- \
+    https://github.com/NLnetLabs/unbound.git
+# The stable releases have an even second number.
+new=$(highest https://github.com/nginx/nginx.git 'release-1.*' 'release-\(1\.[0-9]*[02468]\.[0-9]*\)')
+archive meta-gneis/recipes-modules/nginx/nginx_%.bbappend PV "$new" \
+    "https://github.com/nginx/nginx/releases/download/release-$new/nginx-$new.tar.gz"
+new=$(highest https://github.com/postgres/postgres.git 'REL_17_*' 'REL_\(17_[0-9]*\)')
+archive meta-gneis/recipes-modules/postgresql/postgresql_%.bbappend PV "$new" \
+    "https://ftp.postgresql.org/pub/source/v$new/postgresql-$new.tar.bz2"
