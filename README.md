@@ -9,8 +9,9 @@ Secure Boot with your own keys, a verified root file system and an encrypted dis
 are part of every machine.
 
 This is work in progress. `STATUS.md` says what is finished and tested,
-`DECISIONS.md` why things are the way they are, `PACKAGES.md` what is in the image,
-and `PROMPT.md` what was asked for.
+`DECISIONS.md` why things are the way they are, `SECURITY.md` what it protects
+against and what not, `PACKAGES.md` what is in the image, and `PROMPT.md` what was
+asked for.
 
 ## Build
 
@@ -135,7 +136,24 @@ gneis disk                      show how the encrypted disk is unlocked
 ```
 
 The root file system cannot be changed, not even by root. All data is in `/var`,
-all settings are in `/etc/gneis`, which is a part of it.
+all settings are in `/etc/gneis`, which is a part of it. No program starts from
+`/var` or `/tmp`. Shell scripts run with `sh SCRIPT`.
+
+### Send the journal to a log server
+
+The journal stays on the machine, with at most 200 MB. A copy can go to a server
+that runs `systemd-journal-remote` with HTTPS:
+
+```
+LOG_URL=https://log.example.net
+```
+
+The default port is 19532. If the certificate of the log server comes from an
+authority of your own, put the certificate of that authority into a file that ends
+in `.crt` in `/etc/gneis/certificates`. If the log server asks for a certificate,
+put it into `/etc/gneis/log-client.crt` and its key into `/etc/gneis/log-client.key`.
+After that, run `gneis apply`. `gneis status` shows whether the upload runs, and
+messages from the time without a connection follow later.
 
 ## Work on it
 
