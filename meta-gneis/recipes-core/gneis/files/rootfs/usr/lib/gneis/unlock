@@ -101,7 +101,9 @@ if [ -n "$recovery$passphrase" ]; then
 	printf %s "$recovery$passphrase" |
 		systemd-cryptsetup attach var "$part" /dev/stdin "$options,tries=1"
 elif has_tpm; then
-	# Asks for the recovery key if the TPM refuses.
+	# Asks for the recovery key if the TPM refuses. A new version does not ask: it
+	# gives up, and the boot loader goes back to the previous one.
+	[ ! -e $BOOT_COUNT ] || options=$options,headless=yes
 	systemd-cryptsetup attach var "$part" - "$options,tpm2-device=auto"
 else
 	systemd-cryptsetup attach var "$part" - "$options,password-echo=no"

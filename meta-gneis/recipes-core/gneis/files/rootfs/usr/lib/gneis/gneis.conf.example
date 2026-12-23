@@ -29,7 +29,10 @@ PORT_OUT=
 PORT_OUT_CONTAINERS=
 
 # Server with the modules and updates, for example https://updates.example.net/gneis
+# With UPDATE=auto the system installs new versions every night and restarts for
+# them. With UPDATE=manual it waits for "gneis update".
 UPDATE_URL=
+UPDATE=auto
 
 # Server that gets a copy of the journal: systemd-journal-remote with HTTPS, for
 # example https://log.example.net. If its certificate comes from an authority of

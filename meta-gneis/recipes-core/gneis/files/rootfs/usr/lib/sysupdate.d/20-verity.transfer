@@ -1,0 +1,15 @@
+[Transfer]
+ProtectVersion=%w
+
+[Source]
+Type=regular-file
+Path=/var/lib/gneis/update
+MatchPattern=%o-%W_@v_@u.verity.raw
+
+[Target]
+Type=partition
+Path=auto
+MatchPattern=gneis_@v
+MatchPartitionType=root-x86-64-verity
+ReadOnly=yes
+InstancesMax=2

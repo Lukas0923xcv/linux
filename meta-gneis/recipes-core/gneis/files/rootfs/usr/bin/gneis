@@ -20,6 +20,8 @@ CONF=$STATE/config/gneis.conf
 RUN=/run/gneis
 # shellcheck source=meta-gneis/recipes-core/gneis/files/rootfs/usr/lib/gneis/modules.sh
 . /usr/lib/gneis/modules.sh
+# shellcheck source=meta-gneis/recipes-core/gneis/files/rootfs/usr/lib/gneis/update.sh
+. /usr/lib/gneis/update.sh
 HOST_KEY=$STATE/ssh/ssh_host_ed25519_key.pub
 
 usage() {
@@ -33,6 +35,9 @@ usage() {
 		gneis disk recovery-key --new   replace it at the next start
 		gneis disk enroll-tpm           let this TPM unlock the disk, after a recovery
 		gneis disk passphrase           change the passphrase (systems without a TPM)
+		gneis update                    install a new version, if the server has one
+		gneis update back               go back to the previous version
+		gneis update retry              try a version again that did not work
 		gneis ssh status
 		gneis ssh enable [--key 'ssh-ed25519 ...'] [--from SUBNET]
 		gneis ssh disable
@@ -52,6 +57,13 @@ usage() {
 die() {
 	echo "gneis: $*" >&2
 	exit 1
+}
+
+show_log() { # UNIT...: the last messages, after something went wrong
+	local unit
+	for unit; do
+		journalctl --unit="$unit" --boot --lines=10 --output=cat --no-pager >&2
+	done
 }
 
 get() { settings_get "$1" "$CONF"; }
@@ -480,7 +492,8 @@ status() {
 	disk | sed '1s/^/Disk          /; 1!s/^/              /'
 	names=$(modules_installed | tr '\n' ' ')
 	echo "Modules       ${names:-none}"
-	names=$(systemctl --failed --plain --no-legend | awk '{ printf "%s ", $1 }')
+	update_status | sed '1s/^/Updates       /; 1!s/^/              /'
+	names=$(failed_units | tr '\n' ' ')
 	echo "Failed units  ${names:-none}"
 }
 
@@ -498,6 +511,15 @@ case $command in
 	password) password ;;
 	disk) disk "$@" ;;
 	module) module "$@" ;;
+	update)
+		case ${1:-} in
+			'') update now ;;
+			back | retry) update "$1" ;;
+			run) update_run "$2" ;; # by gneis-update@.service
+			health) update_health ;; # by gneis-health.service
+			*) usage >&2 && exit 1 ;;
+		esac
+		;;
 	port)
 		case ${1:-} in
 			'') port_list ;;
@@ -521,11 +543,20 @@ case $command in
 			mv "$RUN/disk/recovery-key" "$STATE/recovery-key"
 		fi
 		import_host_settings
-		if [ -f "$CONF" ] && ! problems=$(settings_check "$CONF"); then
-			problem "/etc/gneis/gneis.conf is not valid and was renamed to gneis.conf.refused:
+		if [ -f "$CONF" ]; then
+			# After "gneis update back" there can be a setting that only the newer version
+			# knows. That must not lock anyone out.
+			for name in $(settings_unknown "$CONF"); do
+				sed -i "s/^$name=/#&/" "$CONF"
+				problem "This version does not know $name, so it is a comment in /etc/gneis/gneis.conf now."
+			done
+			if ! problems=$(settings_check "$CONF"); then
+				problem "/etc/gneis/gneis.conf is not valid and was renamed to gneis.conf.refused:
 $problems"
-			mv "$CONF" "$CONF.refused"
+				mv "$CONF" "$CONF.refused"
+			fi
 		fi
+		update_boot
 		apply
 		;;
 	issue) write_issue | put "$RUN/issue" 644 ;; # run by sshdgenkeys.service

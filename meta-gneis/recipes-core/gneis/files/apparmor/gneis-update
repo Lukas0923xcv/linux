@@ -1,0 +1,35 @@
+# Writes a new version to the disk and gets the modules for it.
+profile gneis-update flags=(attach_disconnected) {
+	include <gneis-base>
+	/usr/bin/{busybox,gneis,systemctl,systemd-cryptenroll,systemd-dissect} mrix,
+	/usr/bin/{mount,umount}.util-linux mrix,
+	/usr/lib/systemd/{systemd-import,systemd-sysupdate} mrix,
+	/usr/lib/gneis/{,**} r,
+	/usr/lib/sysupdate.d/{,*} r,
+
+	capability dac_override,
+	capability sys_admin,
+	network netlink raw,
+	mount,
+	umount,
+
+	/dev/{,**} rwk,
+	/efi/{,**} rw,
+	/proc/{devices,swaps} r,
+	/proc/sys/kernel/ngroups_max r,
+	/proc/uptime r,
+	/run/ r,
+	/run/cryptsetup/{,**} rwk,
+	/run/gneis/{,**} rwk,
+	/run/systemd/dissect-root/ rw,
+	/run/systemd/dissect-root/** r,
+	/run/systemd/private rw,
+	/run/udev/{,**} rw,
+	/sys/{,**} r,
+	/sys/devices/virtual/block/loop*/queue/discard_max_bytes w,
+	/tmp/{,**} rwk,
+	/usr/ r,
+	/usr/.systemd-sysext/{,**} r,
+	/var/lib/gneis/{,**} rwk,
+	/var/lib/gneis-fetch/{,**} r,
+}

@@ -1,0 +1,18 @@
+# The boot loader counts the tries in the name of the file.
+[Transfer]
+ProtectVersion=%w
+
+[Source]
+Type=regular-file
+Path=/var/lib/gneis/update
+MatchPattern=%o-%W_@v.efi
+
+[Target]
+Type=regular-file
+Path=/efi/EFI/Linux
+MatchPattern=gneis_@v+@l-@d.efi \
+             gneis_@v+@l.efi \
+             gneis_@v.efi
+TriesLeft=3
+TriesDone=0
+InstancesMax=2

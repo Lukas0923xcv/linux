@@ -174,6 +174,7 @@ settings_value() { # KEY VALUE: prints what is wrong with the value
 		DNS) each is_ip "$2" || echo "must be a list of IP addresses" ;;
 		NTP) each is_time_server "$2" || echo "must be a list of host names or IP addresses" ;;
 		SSH) case $2 in on | off) ;; *) echo "must be on or off" ;; esac ;;
+		UPDATE) case $2 in auto | manual) ;; *) echo "must be auto or manual" ;; esac ;;
 		SSH_KEY) is_ssh_key "$2" || echo "must be one ssh-ed25519 or sk-ssh-ed25519@openssh.com public key" ;;
 		SSH_FROM) each is_subnet "$2" || echo "must be a list of subnets like 192.0.2.0/24, without host bits" ;;
 		PORT_IN)
@@ -241,6 +242,12 @@ settings_check() { # FILE: prints every problem and fails if there is one
 		needs SSH SSH_FROM
 	fi
 	return $bad
+}
+
+settings_unknown() { # FILE: the names of settings that only another version knows
+	sed -n 's/^\([A-Z0-9_]\{1,\}\)=..*/\1/p' "$1" | sort -u | while read -r key; do
+		case $(settings_value "$key" '') in *'not a known setting') echo "$key" ;; esac
+	done
 }
 
 settings_get() { # KEY FILE

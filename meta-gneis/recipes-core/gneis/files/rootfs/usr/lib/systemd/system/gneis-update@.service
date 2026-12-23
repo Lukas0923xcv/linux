@@ -1,0 +1,41 @@
+[Unit]
+Description=Update this system (%i)
+Documentation=man:systemd-sysupdate(8)
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/gneis update run %i
+TimeoutStartSec=3h
+UMask=0077
+
+# It writes to the half of the disk that is not in use and to the boot partition,
+# which only it can see while it is mounted. gneis-fetch.service talks to the server.
+AppArmorProfile=gneis-update
+CapabilityBoundingSet=CAP_DAC_OVERRIDE CAP_SYS_ADMIN
+DeviceAllow=/dev/loop-control rw
+DeviceAllow=/dev/mapper/control rw
+DeviceAllow=block-* rw
+DevicePolicy=closed
+IPAddressDeny=any
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+NoNewPrivileges=yes
+PrivateTmp=disconnected
+ProtectClock=yes
+ProtectControlGroups=yes
+ProtectHome=yes
+ProtectHostname=yes
+ProtectKernelLogs=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+ProtectSystem=strict
+ReadWritePaths=/run /var/lib
+RestrictAddressFamilies=AF_NETLINK AF_UNIX
+RestrictNamespaces=mnt
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service @mount
+SystemCallErrorNumber=EPERM

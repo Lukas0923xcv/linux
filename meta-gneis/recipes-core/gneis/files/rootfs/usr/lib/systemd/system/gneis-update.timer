@@ -1,0 +1,12 @@
+[Unit]
+Description=Update this system every night
+
+[Timer]
+OnCalendar=*-*-* 02:00
+# Not all systems at once, and a system that was off looks after its next start.
+RandomizedDelaySec=3h
+Persistent=yes
+Unit=gneis-update@auto.service
+
+[Install]
+WantedBy=timers.target
