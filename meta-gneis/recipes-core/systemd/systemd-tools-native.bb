@@ -2,6 +2,7 @@ SUMMARY = "The programs of systemd that make and check an image"
 
 FILESEXTRAPATHS:prepend = "${COREBASE}/meta/recipes-core/systemd/systemd:"
 require recipes-core/systemd/systemd.inc
+require systemd-version.inc
 
 inherit pkgconfig meson native
 

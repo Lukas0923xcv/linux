@@ -126,6 +126,18 @@ The configuration starts from `allnoconfig`: an option is off unless a file in
 `recipes-kernel/linux/files` turns it on. The build stops when an option from
 these files is missing in the final configuration.
 
+### Newest point release of systemd
+
+Yocto 6.0.5 ships systemd 259.5. The stable series was at 259.12 on 22.12.2026,
+with corrections in code that reads foreign data: the DNS parser, netlink, the
+partition table in the boot loader and the list of checksums that updates use.
+`systemd-version.inc` moves all recipes of systemd to 259.12.
+
+The hardening tests led to it. In 259.5, services could write to `/sys` in spite of
+`ProtectKernelTunables=yes` and to `/run` in spite of `ProtectSystem=strict`.
+systemd left out the read-only flag for file systems that were mounted already. The
+tests now check both. `make release` has to move this pin as well.
+
 ### No initrd
 
 The kernel mounts the root file system itself, using parameters inside the boot

@@ -1,3 +1,5 @@
+require systemd-version.inc
+
 FILESEXTRAPATHS:prepend := "${THISDIR}/files:"
 
 SRC_URI += "file://0002-mount-setup-start-no-programs-from-run-and-dev-shm.patch \
