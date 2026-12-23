@@ -1,0 +1,113 @@
+#!/usr/bin/env python3
+"""Turns the reports of Yocto's CVE check into the one of a release.
+
+usage: scripts/check-cves INPUT OUTPUT
+
+INPUT is the directory with the images of the build and their reports. OUTPUT gets
+cves.txt, and cves.json with the same content for programs.
+
+It fails when a critical vulnerability is open and cve-exceptions has no reason for it.
+Critical means a CVSS score of 9.0 or more.
+"""
+import glob
+import json
+import os
+import re
+import sys
+import textwrap
+
+REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+REPORTS = '*-gneis-x86-64.rootfs.sbom-cve-check.yocto.json'
+LEVELS = (('Critical', 9.0), ('High', 7.0), ('Medium', 4.0), ('Low', 0.1), ('Without a score', 0.0))
+
+
+def read_exceptions(file):
+    exceptions = {}
+    with open(file, encoding='utf-8') as f:
+        for number, line in enumerate(f, 1):
+            if not line.strip() or line.startswith('#'):
+                continue
+            words = line.split(maxsplit=2)
+            if len(words) < 3 or not re.fullmatch(r'CVE-\d{4}-\d{4,}', words[0]):
+                sys.exit(f'{file}:{number}: this needs a CVE, a recipe and a reason')
+            exceptions[words[0], words[1]] = words[2].strip()
+    return exceptions
+
+
+def score(issue):
+    """The rating by the newest version of CVSS that somebody has used for it."""
+    return next((value for key in ('scorev4', 'scorev3', 'scorev2') if (value := float(issue.get(key) or 0))), 0.0)
+
+
+def read_reports(directory):
+    """Everything that is open, sorted by score. A module's report has the base in it as well."""
+    found, images = {}, {}
+    for file in sorted(glob.glob(os.path.join(glob.escape(directory), REPORTS))):
+        image = os.path.basename(file).removesuffix(REPORTS[1:])
+        with open(file, encoding='utf-8') as f:
+            packages = json.load(f)['package']
+        images[image] = len(packages)
+        for package in packages:
+            for issue in package['issue']:
+                if issue['status'] in ('Patched', 'Ignored'):
+                    continue
+                entry = found.setdefault((issue['id'], package['name']), {
+                    'id': issue['id'], 'recipe': package['name'], 'version': package['version'],
+                    'score': score(issue), 'vector': issue.get('vectorString'), 'images': [],
+                    'summary': ' '.join(issue['summary'].split())})
+                entry['images'].append(image)
+    if not any(name.startswith('gneis-image-') for name in images) or not all(images.values()):
+        sys.exit(f'check-cves: {directory} has no complete reports')
+    return sorted(found.values(), key=lambda entry: (-entry['score'], entry['id'], entry['recipe'])), images
+
+
+def level(entry):
+    return next(name for name, lowest in LEVELS if entry['score'] >= lowest)
+
+
+def write_text(file, entries, images):
+    with open(file, 'w', encoding='utf-8') as f:
+        f.write('Known vulnerabilities that are open in this release, from the CVE List and the NVD\n\n')
+        f.write('Checked: ' + ', '.join(f'{name} ({count} recipes)' for name, count in images.items()) + '\n')
+        for name, _ in LEVELS:
+            group = [entry for entry in entries if level(entry) == name]
+            f.write(f'\n{name}: {len(group) or "none"}\n')
+            for entry in group:
+                places = [image for image in entry['images'] if image.startswith('gneis-image-')] or entry['images']
+                f.write(f'\n  {entry["id"]}  {entry["score"]}  {entry["recipe"]} {entry["version"]}  in {", ".join(places)}\n')
+                f.write(textwrap.fill(entry['summary'], 90, initial_indent='    ', subsequent_indent='    ',
+                                      max_lines=4) + '\n')
+                if 'exception' in entry:
+                    f.write(textwrap.fill('Exception: ' + entry['exception'], 90, initial_indent='    ',
+                                          subsequent_indent='    ') + '\n')
+
+
+def main():
+    if len(sys.argv) != 3:
+        sys.exit(__doc__)
+    source, target = sys.argv[1:]
+    exceptions = read_exceptions(os.path.join(REPO, 'cve-exceptions'))
+    entries, images = read_reports(source)
+    for entry in entries:
+        reason = exceptions.pop((entry['id'], entry['recipe']), None)
+        if reason:
+            entry['exception'] = reason
+    os.makedirs(target, exist_ok=True)
+    write_text(os.path.join(target, 'cves.txt'), entries, images)
+    with open(os.path.join(target, 'cves.json'), 'w', encoding='utf-8') as f:
+        json.dump({'images': images, 'open': entries}, f, indent=1)
+        f.write('\n')
+
+    for name, _ in LEVELS:
+        print(f'{name}: {sum(level(entry) == name for entry in entries)}')
+    for cve, recipe in exceptions:
+        print(f'cve-exceptions: {cve} {recipe} is not open any more, so the line can go')
+    blocking = [entry for entry in entries if level(entry) == 'Critical' and 'exception' not in entry]
+    for entry in blocking:
+        print(f'{entry["id"]} ({entry["score"]}) in {entry["recipe"]} {entry["version"]}: {entry["summary"][:200]}')
+    if blocking:
+        sys.exit('check-cves: critical vulnerabilities are open. Each one needs a fix, or its reason in cve-exceptions.')
+
+
+if __name__ == '__main__':
+    main()

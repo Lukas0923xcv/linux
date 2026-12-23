@@ -1,0 +1,14 @@
+# "make release" builds with this file. It adds Yocto's CVE check for every image, with
+# the newest state of the two databases. They take about 10 GB.
+header:
+  version: 23
+  includes:
+    - gneis.yml
+
+local_conf_header:
+  release: |
+    IMAGE_CLASSES:append = " sbom-cve-check"
+    SRCREV:pn-sbom-cve-check-update-cvelist-native = "${AUTOREV}"
+    SRCREV:pn-sbom-cve-check-update-nvd-native = "${AUTOREV}"
+    # scripts/check-cves reads the reports.
+    SBOM_CVE_CHECK_SHOW_WARNINGS = "0"

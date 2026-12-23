@@ -1,0 +1,54 @@
+#!/usr/bin/env bash
+# Proves that scripts/check-cves stops a release when it has to, with made-up reports.
+set -euo pipefail
+
+root=$(cd "$(dirname "$0")/../.." && pwd)
+tmp=$(mktemp -d)
+mkdir "$tmp/scripts" "$tmp/in" "$tmp/empty"
+cp "$root/scripts/check-cves" "$tmp/scripts/"
+fail=0
+
+report() { # IMAGE STATUS SCORE4 SCORE3 SCORE2
+    cat >"$tmp/in/$1-gneis-x86-64.rootfs.sbom-cve-check.yocto.json" <<END
+{"version": "1", "package": [
+  {"name": "zlib", "version": "1.3.1", "issue": []},
+  {"name": "openssl", "version": "3.5.9", "issue": [
+    {"id": "CVE-2026-0001", "status": "$2", "summary": "Made up.", "scorev4": "$3", "scorev3": "$4", "scorev2": "$5"}]}]}
+END
+}
+
+expect() { # WANT TEXT DESCRIPTION [DIRECTORY]
+    local got=0
+    "$tmp/scripts/check-cves" "$tmp/${4:-in}" "$tmp/out" >"$tmp/log" 2>&1 || got=$?
+    if (( got == $1 )) && grep -qsF -- "$2" "$tmp/log" "$tmp/out/cves.txt"; then
+        echo "PASS  $3"
+    else
+        echo "FAIL  $3: exit $got, wanted $1 and \"$2\""
+        sed 's/^/      /' "$tmp/log"
+        fail=1
+    fi
+}
+
+echo '# nothing yet' >"$tmp/cve-exceptions"
+expect 1 "no complete reports" "a build without reports is refused" empty
+report gneis-image-vm Patched 0.0 9.8 10.0
+expect 0 "Critical: none" "a fixed vulnerability does not count"
+report gneis-image-vm Unpatched 0.0 8.9 0.0
+expect 0 "CVE-2026-0001  8.9  openssl 3.5.9  in gneis-image-vm" "a high one is only reported"
+report gneis-image-vm Unpatched 0.0 9.0 0.0
+expect 1 "CVE-2026-0001 (9.0) in openssl" "a critical one stops the release"
+report gneis-image-vm Unpatched 9.3 7.5 0.0
+expect 1 "CVE-2026-0001 (9.3) in openssl" "the newest score counts"
+report gneis-image-vm Unpatched 0.0 0.0 10.0
+expect 1 "CVE-2026-0001 (10.0) in openssl" "an old score counts when there is no other"
+report gneis-image-vm Ignored 9.3 9.8 10.0
+report gneis-module-podman Unpatched 9.3 9.8 10.0
+expect 1 "CVE-2026-0001 (9.3) in openssl" "a critical one in a module stops it too"
+echo 'CVE-2026-0001 zlib  Wrong recipe.' >"$tmp/cve-exceptions"
+expect 1 "not open any more" "an exception for another recipe does not help"
+echo 'CVE-2026-0001 openssl  Only in a part that is not built.' >"$tmp/cve-exceptions"
+expect 0 "Exception: Only in a part that is not built." "a written exception lets it through"
+echo 'CVE-2026-0001 openssl' >"$tmp/cve-exceptions"
+expect 1 "a CVE, a recipe and a reason" "an exception needs a reason"
+
+exit "$fail"

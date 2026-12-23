@@ -87,6 +87,22 @@ do_install:append() {
 }
 FILES:${KERNEL_PACKAGE_NAME}-base = "${nonarch_libdir}/gneis/kernel"
 
+# The SBOM lists the files that the kernel was built from, and the CVE check skips what
+# is only in others. Yocto takes them from debug information, which is not built here,
+# but the build system of the kernel has the same names.
+SPDX_INCLUDE_COMPILED_SOURCES = "1"
+do_package[postfuncs] += "save_kernel_sources"
+python save_kernel_sources() {
+    import re
+    from pathlib import Path
+    from oe.package import save_debugsources_info
+    file_in_source = re.compile(re.escape(d.getVar('S')) + r'/(\S+)')
+    names = set()
+    for file in Path(d.getVar('B')).rglob('.*.o.cmd'):
+        names.update(file_in_source.findall(file.read_text()))
+    save_debugsources_info([('vmlinux', [d.getVar('KERNEL_SRC_PATH') + '/' + name for name in names])], d)
+}
+
 # scripts/check-image compares the configuration with the recommendations for a
 # hardened kernel. scripts/assemble signs the modules with sign-file.
 do_deploy:append() {
