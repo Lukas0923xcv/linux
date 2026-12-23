@@ -11,10 +11,11 @@ found and the run ends with an error if there was anything:
   services  the sandbox of every service, rated by systemd-analyze security
   kernel    kernel configuration, command line and sysctl settings, compared
             with the recommendations of kernel-hardening-checker
+  firmware  exactly the files that the drivers in the image ask for
   module    a module only adds files below /usr, and SECURITY.md names every
             kernel setting that it changes
 
-For a module the first three look at what it has on top of the base.
+For a module the first three look at what it has on top of the systems.
 """
 import argparse
 import glob
@@ -31,8 +32,10 @@ from modulefiles import module_files  # noqa: E402
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 MACHINE = 'gneis-x86-64'
-BASE = 'gneis-image-vm'
+VM, METAL = 'gneis-image-vm', 'gneis-image-metal'
 MODULE = 'gneis-module-'
+# Where Yocto puts the kernel of each system, below the directory with the images.
+KERNEL = {VM: '', METAL: 'kernel-metal', 'gneis-image-installer': 'kernel-installer'}
 
 # Higher is worse. systemd itself calls everything up to 5 "OK".
 EXPOSURE = 4.5
@@ -40,7 +43,8 @@ EXPOSURE = 4.5
 # in a container can live with.
 HIGHER_EXPOSURE = {'docker.service': 6.0, 'k3s.service': 6.0}
 # These three start the shell of the admin, who has to be able to do everything.
-# The part of sshd that talks to strangers has an AppArmor profile.
+# The part of sshd that talks to strangers has an AppArmor profile. The installer has a
+# sandbox in the place of the first two.
 NOT_SANDBOXED = {'getty@.service', 'serial-getty@.service', 'sshd@.service'}
 
 # Programs without control flow protection, because their compiler cannot do it.
@@ -58,6 +62,9 @@ NO_CONTROL_FLOW = {
     '/usr/libexec/podman/netavark': 'Rust',
 }
 
+# systemd loads this one to read journals in an old format, and the stick has no journals.
+UNUSED_LIBRARIES = {'gneis-image-installer': {'liblzma.so.5'}}
+
 # What kernel-hardening-checker recommends and Gneis does differently.
 KERNEL_EXCEPTIONS = {
     'CONFIG_LSM_MMAP_MIN_ADDR': 'only exists with SELinux, DEFAULT_MMAP_MIN_ADDR has the same value',
@@ -74,6 +81,9 @@ KERNEL_EXCEPTIONS = {
     'CONFIG_BPF_SYSCALL': 'systemd limits the devices of a service with it, only root may use it',
     'nosmt': '"mitigations=auto,nosmt" does this on processors that need it',
 }
+# The driver only asks for these when the newer version is missing.
+NO_FIRMWARE = {f'bnx2x/bnx2x-{chip}-7.13.15.0.fw' for chip in ('e1', 'e1h', 'e2')}
+
 # These protections are on unless the command line turns them off. The checker
 # wants to see each of them there.
 ON_BY_DEFAULT = 'FAIL: is off, not found'
@@ -111,6 +121,9 @@ def installed_packages(manifest):
 
 
 def check_packages(image, installed):
+    # A module has each of its kernel modules once for either kernel.
+    if image.startswith(MODULE):
+        installed = {name for name in installed if name.replace('kernel-metal-', 'kernel-', 1) not in installed - {name}}
     names = listed_packages().get(image, [])
     for name in sorted(installed.difference(names)):
         yield f'{name} is not in PACKAGES.md'
@@ -134,9 +147,11 @@ def elf_files(root, only):
                         yield path.removeprefix(root), ELFFile(f)
 
 
-def check_programs(root, only=None):
+def check_programs(root, only=None, unused=frozenset()):
     from elftools.elf.enums import ENUM_DT_FLAGS, ENUM_DT_FLAGS_1
     libraries = {name for _, _, names in os.walk(root) for name in names if '.so' in name}
+    for name in sorted(unused & libraries):
+        yield f'{name} is there, so check-image needs no exception for it'
     count = 0
     for name, elf in elf_files(root, only):
         if elf['e_type'] == 'ET_REL':
@@ -169,7 +184,7 @@ def check_programs(root, only=None):
         for note in notes:
             if note['n_name'] == 'FDO' and note['n_type'] == 0x407c0c0a:
                 for entry in json.loads(note['n_descdata'].rstrip(b'\0')):
-                    if not libraries.intersection(entry['soname']):
+                    if not (libraries | unused).intersection(entry['soname']):
                         yield f'{name}: may load {" or ".join(entry["soname"])}, which is not there ({entry["description"]})'
     if not count and only is None:
         yield 'no programs found, the check itself is broken'
@@ -184,7 +199,8 @@ def check_services(root, only=None):
         path = os.path.join(directory, name)
         if only is not None and os.path.relpath(path, root) not in only:
             continue
-        if name.endswith('.service') and not os.path.islink(path) and name not in NOT_SANDBOXED:
+        own = os.path.join(root, 'etc/systemd/system', name + '.d')
+        if name.endswith('.service') and not os.path.islink(path) and (name not in NOT_SANDBOXED or os.path.isdir(own)):
             text = ''
             for file in (path, *sorted(glob.glob(glob.escape(path) + '.d/*.conf'))):
                 with open(file, encoding='utf-8') as f:
@@ -205,7 +221,7 @@ def check_services(root, only=None):
 
 # Kernel ------------------------------------------------------------------------
 
-def check_kernel(directory, root):
+def check_kernel(config, root):
     with open(os.path.join(REPO, 'image', 'cmdline'), encoding='utf-8') as f:
         words = [line.strip() for line in f if line.strip() and not line.startswith('#')]
     with tempfile.TemporaryDirectory() as work:
@@ -218,8 +234,7 @@ def check_kernel(directory, root):
                     for line in source:
                         if '=' in line and line[0] not in '#;':
                             f.write(line.lstrip('-'))
-        results = json.loads(output('kernel-hardening-checker', '-m', 'json', '-c',
-                                    os.path.join(directory, f'kernel-config-{MACHINE}'), '-l', cmdline, '-s', sysctl))
+        results = json.loads(output('kernel-hardening-checker', '-m', 'json', '-c', config, '-l', cmdline, '-s', sysctl))
     failed = {result['option_name']: result for result in results
               if not result['check_result_bool'] and result['check_result'] != ON_BY_DEFAULT}
     for name, result in sorted(failed.items()):
@@ -229,6 +244,26 @@ def check_kernel(directory, root):
         yield f'{name}: is as recommended, so check-image needs no exception for it'
     if len(results) < 300:
         yield 'only few options were compared, the check itself is broken'
+
+
+def check_firmware(root):
+    """Compares what the drivers say about themselves with the files that are there."""
+    directory = os.path.join(root, 'usr/lib/firmware')
+    there = {os.path.relpath(os.path.join(path, name), directory) for path, _, names in os.walk(directory) for name in names}
+    wanted = set()
+    for path, _, names in os.walk(os.path.join(root, 'usr/lib/modules')):
+        for name in names:
+            if name.endswith('.ko'):
+                with open(os.path.join(path, name), 'rb') as f:
+                    wanted.update(text.decode() for text in re.findall(rb'\0firmware=([^\0]+)', f.read()))
+    # One of them is a link to the file with the version in its name.
+    wanted |= {os.path.relpath(os.path.realpath(os.path.join(directory, name)), directory) for name in wanted & there}
+    for name in sorted(wanted - there - NO_FIRMWARE):
+        yield f'the firmware {name} is missing'
+    for name in sorted(there - wanted):
+        yield f'no driver asks for the firmware {name}'
+    for name in sorted(NO_FIRMWARE & there if wanted else ()):
+        yield f'the firmware {name} is there, so check-image needs no exception for it'
 
 
 # Modules -----------------------------------------------------------------------
@@ -285,8 +320,9 @@ def main():
     suffix = f'-{MACHINE}.rootfs.'
     manifests = {os.path.basename(file).removesuffix(suffix + 'manifest'): installed_packages(file)
                  for file in sorted(glob.glob(os.path.join(glob.escape(directory), f'gneis-*{suffix}manifest')))}
-    if BASE not in manifests:
-        sys.exit(f'check-image: there is no {BASE} in {directory}')
+    for name in KERNEL:
+        if name not in manifests:
+            sys.exit(f'check-image: there is no {name} in {directory}')
     problems, owner = 0, {}
     with tempfile.TemporaryDirectory(prefix='check-') as work:
         tools = options.tools
@@ -301,16 +337,18 @@ def main():
             root, archive = os.path.join(work, image), os.path.join(directory, image + suffix + 'tar')
             unpack(archive, root)
             if image.startswith(MODULE):
-                added, found = module_files(os.path.join(directory, BASE + suffix + 'tar'), archive)
+                added, found = module_files(*(os.path.join(directory, name + suffix + 'tar') for name in (VM, METAL)), archive)
                 added = set(added)
-                found += [*check_packages(image, installed - manifests[BASE]), *check_programs(root, added),
-                          *check_services(root, added), *check_module(image.removeprefix(MODULE), root)]
+                found += [*check_packages(image, installed - manifests[VM] - manifests[METAL]),
+                          *check_programs(root, added), *check_services(root, added),
+                          *check_module(image.removeprefix(MODULE), root)]
                 for profile in profiles(root):
                     if owner.setdefault(profile, image) != image:
                         found.append(f'the AppArmor profile {profile} is in {owner[profile]} as well')
             else:
-                found = [*check_packages(image, installed), *check_programs(root), *check_services(root),
-                         *check_kernel(directory, root)]
+                config = os.path.join(directory, KERNEL[image], 'kernel-config')
+                found = [*check_packages(image, installed), *check_services(root), *check_kernel(config, root),
+                         *check_programs(root, unused=UNUSED_LIBRARIES.get(image, set())), *check_firmware(root)]
             for problem in found:
                 print(f'{image}: {problem}', file=sys.stderr)
                 problems += 1
