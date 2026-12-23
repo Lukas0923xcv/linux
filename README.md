@@ -135,6 +135,7 @@ gneis ssh disable
 gneis disk                      show how the encrypted disk is unlocked
 gneis port                      list the ports that you opened
 gneis module                    list the optional software
+gneis update                    install a newer version now
 ```
 
 The root file system cannot be changed, not even by root. All data is in `/var`,
@@ -194,15 +195,8 @@ gneis module remove podman      remove it and its data
 brings, and asks before it installs. Everything a module changes goes back when it
 is removed. `remove --keep-data` leaves its data and its configuration for later.
 
-`make build` puts the modules into `build/images/server`, next to a signed list of
-their checksums. Copy this directory to an HTTPS server, and give the machine its
-address:
-
-```
-UPDATE_URL=https://updates.example.net/gneis
-```
-
-Without a server, copy the file of the module to the machine and run
+The modules come from the update server, see below. Without one, copy the file of the
+module from `build/images/server` to the machine and run
 `gneis module add ./podman_0.1.0.raw`. A module only fits the version of Gneis that
 it was built with.
 
@@ -282,6 +276,124 @@ run, so it works.
 
 The configuration of a module belongs into `/etc/gneis/NAME`, because `/etc` itself
 cannot be changed.
+
+## Updates
+
+`make build` puts the system and all modules into `build/images/server`, next to a
+signed list of their checksums, and `make release` does the same for a tested version
+in `build/release/server`. Copy this directory to any HTTPS server and give the
+machines its address:
+
+```
+UPDATE_URL=https://updates.example.net/gneis
+```
+
+If the certificate of the server comes from an authority of your own, put the
+certificate of that authority into `/etc/gneis/certificates`, in a file that ends in
+`.crt`, and run `gneis apply`.
+
+Every night between 02:00 and 05:00, Swiss time, each machine asks for a newer
+version. It writes it into the half of the disk that is not in use, gets the modules
+that fit it, and restarts. If a module is missing on the server, nothing changes. A
+machine whose disk is unlocked with a passphrase installs the update and waits with
+the restart for you.
+
+After the restart the new version has to show that it works: the start is finished, the
+firewall is loaded, the network has an address, SSH listens if it is on, every module is
+active, and no service fails or keeps restarting that had worked before. All of this has to
+be true for half a minute. If it does not come to that within ten minutes, or if the new
+version does not even start, the machine goes back to the old one, after three tries.
+`gneis status` then says so and why. It does not try the same version again by itself.
+
+```
+gneis update                    look for a newer version and install it now
+gneis update back               go back to the version before this one
+gneis update retry              try the version again that did not work
+```
+
+After `gneis update` and `gneis update back`, the change comes with the next restart,
+`systemctl reboot`. Until then, `gneis update back` also takes back an update that
+waits. With `UPDATE=manual` in the settings nothing happens at night.
+
+`/var` stays as it is in both directions. Going back does not bring back older data,
+so a database that a newer module has converted stays converted.
+
+### Make a release
+
+```bash
+make release
+```
+
+This moves Yocto, the kernel, systemd and AppArmor to the newest point releases of
+their long-term branches and curl to its newest release, raises the version, builds, runs
+Yocto's CVE check and all tests, and puts the result into `build/release`. `VERSION=0.2.0`
+sets the version.
+
+The databases for the CVE check take another 10 GB in `build/`. Each release downloads
+them again, 0.9 GB in two files whose names start with `gitshallow_` and have `cvelistV5`
+and `nvd-json-data-feeds` in them. The old ones stay in `build/downloads` until you delete
+them.
+
+It stops when a critical vulnerability is open. If the fix does not exist yet and the
+release is fine without it, write the reason into `cve-exceptions`, commit it and start
+again. It also stops when a patch no longer fits a newer version, and then the recipe
+in `meta-gneis` needs a look.
+
+| In `build/release` | |
+|---|---|
+| `VERSION/gneis-vm-VERSION.qcow2` | For new machines |
+| `VERSION/*.spdx.json.gz` | The parts of the image and of each module (SBOM) |
+| `VERSION/cves.txt`, `cves.json` | The vulnerabilities that are open |
+| `VERSION/test-results.json` | What was tested |
+| `server/` | For the update server, with the files of earlier releases |
+
+The last step is a commit and a tag. Look at them before you push, and copy `server/`
+to the update server:
+
+```bash
+rsync -rt build/release/server/ www.example.net:/srv/gneis/
+```
+
+Builds are reproducible: the same commit with the same keys gives the same images. To
+see it, build a second time with `GNEIS_WORK` set to an empty directory and compare
+`images/server/SHA256SUMS`.
+
+### Replace the signing keys
+
+Do this when somebody else may have seen the keys, or from time to time. It takes two
+releases, and you need the console and the recovery key of each machine once.
+
+1. `scripts/keys --next` makes a second set of keys. The next release is signed by both
+   sets and accepts both.
+2. Run `make release` and let all machines update to it.
+3. On each machine, put the new keys into the firmware. A VM gets them by itself when
+   its firmware starts with an empty list of keys. On the Proxmox host, with your own
+   VM number and storage:
+
+   ```bash
+   qm shutdown 120 && qm set 120 --delete efidisk0 && qm set 120 --efidisk0 local-lvm:1,efitype=4m,pre-enrolled-keys=0
+   ```
+
+   ```bash
+   qm start 120 && qm terminal 120
+   ```
+
+   Proxmox keeps the old EFI disk as an unused disk of the VM. You can remove it when the
+   machine runs again.
+
+   The TPM gives the key of the disk only to a machine with the firmware keys from
+   before, so the console asks for the recovery key. After that:
+
+   ```bash
+   gneis disk enroll-tpm
+   ```
+
+4. `scripts/keys --switch` puts the second set in the place of the first. The next
+   release is signed by the new keys only. A machine that you forgot cannot start it
+   and stays on the version before.
+
+The old set is then in a directory with the date. Keep it until every machine runs the
+new version.
 
 ## Work on it
 

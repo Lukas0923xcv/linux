@@ -9,7 +9,7 @@ than the usual recommendation.
 |---|---|---|
 | Someone on the network | No port is open until the admin opens one. SSH takes ed25519 keys only, from one subnet | Bugs in the network code of the kernel and in programs that listen. NTP and DNS answers can be forged |
 | Someone who controls a service | Its sandbox and its AppArmor profile. It reaches only the addresses and ports it needs, and starts no program from a writable place | A bug in the kernel leads to root |
-| Someone who controls the update server | The list of files is signed with the update key, and each module with the module key. The download runs without rights | They can hold back new versions |
+| Someone who controls the update server | The list of files is signed with the update key, the boot image with a Secure Boot key and each module with the module key. Older versions are refused. The download runs without rights | They can hold back new versions |
 | Someone who is root for a while | The operating system is read-only, every block is checked, and the kernel loads only signed modules. After a restart all programs are the original ones | Everything on `/var`: settings, SSH keys, data. They can add their own SSH key to the settings |
 | Someone who steals the disk | `/var` is encrypted. The key is in the TPM of the machine | How much data there is |
 | Someone who steals the whole machine | It starts signed software only and shows a login prompt | The TPM gives the key to this software, so a hole in a signed version opens the data |
@@ -47,8 +47,37 @@ card with firmware signed by Microsoft may show nothing before the kernel starts
 
 An old signed boot image unlocks the disk as well as the current one. Someone who
 can write to the boot partition can go back to a version with a known hole. This
-takes the disk or the machine itself, not only the network. To shut out old
-versions, make new Secure Boot keys and enrol them (`README.md`, key rotation).
+takes the disk or the machine itself, not only the network.
+
+The version before the current one stays on the disk for the way back. Someone at the
+console can press a key at the start, choose it in the menu and make it the one that
+always starts. `gneis status` shows which version runs. To shut out old versions,
+replace the signing keys as described in `README.md`.
+
+### Updates
+
+The signed list of the update server has no date after which it is invalid. Someone who
+controls the server, or the connection together with a certificate that the machine
+trusts, can show an old list and keep a hole open. `gneis status` says when the machine
+last looked. It does not say what the newest version is.
+
+There is one boot loader for both versions on the disk. If the power fails in the moment
+when its new file gets its name, the machine may not start, and the disk has to be
+repaired from outside. The new file is complete and on the disk before that.
+
+A kernel that hangs before systemd runs is not noticed by anything. After a reset by
+hand, the machine goes back to the old version by itself.
+
+Going back to the old version brings back the programs and the modules, not the data. A
+new version of a module that has converted its data may leave the old one unable to read
+them.
+
+### The CVE check
+
+`make release` runs the CVE check of Yocto. It compares the version of each recipe with
+two public databases. It does not look at what a program brings along inside, for
+example the Go libraries in `podman`, or the Rust ones in `netavark`. Vulnerabilities
+that nobody has rated yet are in the report, but do not stop a release.
 
 ### Changes to the encrypted disk
 
