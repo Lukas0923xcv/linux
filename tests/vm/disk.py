@@ -155,6 +155,13 @@ def encrypted_disk(t):
         sh('qemu-img', 'convert', '-O', 'raw', vm.disk, raw)
         assert sh('grep', '-c', '-a', 'LUKS', raw, check=False).strip() != '0', 'the check itself is broken'
         assert sh('grep', '-c', '-a', marker, raw, check=False).strip() == '0', 'found'
+    with t.check('cryptsetup opens it on another Linux with the recovery key'):
+        offset, size_of_var = vm.partitions()[5][1:]
+        partition = os.path.join(vm.dir, 'partition')
+        with open(partition, 'wb') as f:
+            f.write(vm.read_disk(offset, 2 ** 25))
+            f.truncate(size_of_var)
+        sh('cryptsetup', 'open', '--test-passphrase', partition, input=vm.recovery_key)
 
     vm.new_tpm()
     sh('qemu-img', 'resize', '-q', vm.disk, '+2G')

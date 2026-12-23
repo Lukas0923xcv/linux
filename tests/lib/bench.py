@@ -21,7 +21,7 @@ class Stop(Exception):
 def scenario(**options):
     """Marks a function as a scenario. It gets a Bench and does not start the VM itself
     unless it says start=False. "settings" is the text of gneis.conf, with {net}, {host},
-    {address}, {subnet} and {key} filled in."""
+    {address}, {subnet}, {mac} and {key} filled in. "machine" is a class from vm.py."""
     def register(function):
         SCENARIOS.append((function.__name__, function, options))
         return function
@@ -58,6 +58,12 @@ class Bench:
             print(f'{WORD[passed]}  {self.name}: {title} ({seconds:.0f} s)', flush=True)
             if detail:
                 print('      ' + detail.strip().replace('\n', '\n      '), flush=True)
+
+    def change_settings(self, text):
+        """The host passes these settings from the next start on, with the names in braces filled in."""
+        vm, run = self.vm, self.run
+        vm.change_settings(text.format(net=vm.net, host=vm.host, address=vm.address, subnet=vm.subnet, mac=vm.mac,
+                                       key=run.public_key(), password=run.password_hash))
 
     def measure(self, name, value, unit):
         self.values[name] = f'{value} {unit}'
@@ -123,10 +129,9 @@ class Run:
         start = options.pop('start', True)
         settings = options.pop('settings', None)
         bench = Bench(name, index, self)
-        vm = bench.vm = machine.VM(name, index, self.workdir, self.image, **options)
+        vm = bench.vm = options.pop('machine', machine.VM)(name, index, self.workdir, self.image, **options)
         if settings is not None:
-            vm.settings = settings.format(net=vm.net, host=vm.host, address=vm.address, subnet=vm.subnet,
-                                          key=self.public_key(), password=self.password_hash)
+            bench.change_settings(settings)
         try:
             vm.network_up()
             if start:

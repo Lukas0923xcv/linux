@@ -40,6 +40,9 @@ def sh(*command, check=True, **options):
 
 
 class VM:
+    MACHINE = 'q35,smm=on'
+    SECTOR = 512
+
     def __init__(self, name, index, workdir, image, settings=None, tpm=True, memory=512, cpu=None, smbios=(),
                  firmware=OVMF_VARS):
         self.name, self.index, self.memory, self.cpu = name, index, memory, cpu
@@ -48,9 +51,8 @@ class VM:
         self.logs = os.path.join(workdir, name)
         os.makedirs(self.logs)
         self.dir = self.logs if KEEP_DISKS else tempfile.mkdtemp(prefix='gneis-')
-        # The image itself is never written to.
         self.disk = os.path.join(self.dir, 'disk.qcow2')
-        sh('qemu-img', 'create', '-q', '-f', 'qcow2', '-F', 'qcow2', '-b', os.path.abspath(image), self.disk)
+        self.make_disks(os.path.abspath(image))
         self.vars = os.path.join(self.dir, 'vars.fd')
         shutil.copyfile(firmware, self.vars)
         self.uuid = str(uuid.uuid4())
@@ -62,6 +64,21 @@ class VM:
         self.process = self.swtpm = self.console = self.recovery_key = None
         self.clock = 'utc'  # or a time such as 2026-12-24T12:00:00, at which the next start begins
         self.helpers = []
+
+    def make_disks(self, image):
+        # The image itself is never written to.
+        sh('qemu-img', 'create', '-q', '-f', 'qcow2', '-F', 'qcow2', '-b', image, self.disk)
+
+    def change_settings(self, text):
+        """What the host passes to the VM from its next start on."""
+        self.settings = text
+
+    def hardware(self):
+        """The network card and the disks, with virtio as in a Proxmox VM."""
+        return [
+            '-device', f'virtio-net-pci,netdev=net,mac={self.mac}', '-device', 'virtio-scsi-pci',
+            '-drive', f'if=none,id=disk,format=qcow2,discard=unmap,file={self.disk}', '-device', 'scsi-hd,drive=disk',
+        ]
 
     # Network -----------------------------------------------------------------
 
@@ -80,7 +97,7 @@ class VM:
         cpu = self.cpu or ('host' if KVM else 'max')
         command = [
             'qemu-system-x86_64', '-nodefaults', '-display', 'none', '-no-user-config', '-no-reboot',
-            '-machine', 'q35,smm=on', '-accel', 'kvm' if KVM else 'tcg,thread=multi', '-cpu', cpu,
+            '-machine', self.MACHINE, '-accel', 'kvm' if KVM else 'tcg,thread=multi', '-cpu', cpu,
             '-smp', '2', '-m', str(self.memory), '-uuid', self.uuid, '-rtc', f'base={self.clock}',
             '-global', 'driver=cfi.pflash01,property=secure,value=on',
             '-drive', f'if=pflash,format=raw,unit=0,readonly=on,file={OVMF_CODE}',
@@ -89,11 +106,7 @@ class VM:
             '-serial', 'chardev:serial',
             '-qmp', f'unix:{self.dir}/qmp.sock,server=on,wait=off',
             '-device', 'virtio-rng-pci', '-device', 'VGA',
-            '-netdev', f'tap,id=net,ifname={self.tap},script=no,downscript=no',
-            '-device', f'virtio-net-pci,netdev=net,mac={self.mac}',
-            '-device', 'virtio-scsi-pci',
-            '-drive', f'if=none,id=disk,format=qcow2,discard=unmap,file={self.disk}',
-            '-device', 'scsi-hd,drive=disk',
+            '-netdev', f'tap,id=net,ifname={self.tap},script=no,downscript=no', *self.hardware(),
         ]
         strings = list(self.smbios)
         if self.settings is not None:
@@ -154,6 +167,25 @@ class VM:
                         break
             return answer
 
+    def search_memory(self, pattern):
+        """Everything in the memory of the VM that matches. It comes through a pipe, because it is a lot."""
+        pipe, found = os.path.join(self.dir, 'memory'), set()
+        os.mkfifo(pipe)
+
+        def read():
+            rest = b''
+            with open(pipe, 'rb') as f:
+                while block := f.read(2 ** 20):
+                    found.update(match.decode() for match in re.findall(pattern, rest + block))
+                    rest = block[-4096:]
+        reader = threading.Thread(target=read, daemon=True)
+        reader.start()
+        answer = self.qmp('pmemsave', val=0, size=self.memory * 2 ** 20, filename=pipe)
+        assert 'return' in answer, answer
+        reader.join(60 * SLOW)
+        os.unlink(pipe)
+        return found
+
     def wait_stopped(self, timeout=60):
         """Waits until QEMU ends, which it does on power off and on restart."""
         try:
@@ -176,13 +208,14 @@ class VM:
 
     # The disk ----------------------------------------------------------------
 
-    def read_disk(self, offset, size):
+    def read_disk(self, offset, size, disk=None):
         file = os.path.join(self.dir, 'read.raw')
         skip, blocks = offset // 4096, (size + 4095) // 4096
         # QEMU 8 counts the skipped blocks too. Later versions only copy more than needed.
         # -U reads it while the VM runs too, and finds what a power cut would leave.
-        sh('qemu-img', 'dd', '-U', '-f', 'qcow2', '-O', 'raw', 'bs=4096', f'skip={skip}', f'count={skip + blocks}',
-           f'if={self.disk}', f'of={file}')
+        disk = disk or self.disk
+        sh('qemu-img', 'dd', '-U', '-f', 'raw' if disk.endswith('.raw') else 'qcow2', '-O', 'raw', 'bs=4096', f'skip={skip}',
+           f'count={skip + blocks}', f'if={disk}', f'of={file}')
         with open(file, 'rb') as f:
             data = f.read(size)
         assert len(data) == size, f'{len(data)} of {size} bytes'
@@ -194,16 +227,17 @@ class VM:
             f.write(data)
         sh('qemu-io', '-f', 'qcow2', '-c', f'write -s {file} {offset} {len(data)}', self.disk)
 
-    def partitions(self):
+    def partitions(self, disk=None, sector=None):
         """The partition table: a list of label, offset and size in bytes."""
-        table = self.read_disk(0, 34 * 512)
-        assert table[512:520] == b'EFI PART', 'no partition table'
+        sector = sector or self.SECTOR
+        table = self.read_disk(0, 2 * sector + 128 * 128, disk)
+        assert table[sector:sector + 8] == b'EFI PART', 'no partition table'
         result = []
-        for i in range(128):
-            entry = table[1024 + i * 128:1024 + (i + 1) * 128]
+        for start in range(2 * sector, len(table), 128):
+            entry = table[start:start + 128]
             if entry[:16] != bytes(16):
                 first, last = struct.unpack('<QQ', entry[32:48])
-                result.append((entry[56:].decode('utf-16-le').rstrip('\0'), first * 512, (last - first + 1) * 512))
+                result.append((entry[56:].decode('utf-16-le').rstrip('\0'), first * sector, (last - first + 1) * sector))
         return result
 
     def flip_byte(self, offset):
@@ -211,15 +245,19 @@ class VM:
         block[offset % 4096] ^= 0xff
         self.write_disk(offset // 4096 * 4096, bytes(block))
 
-    def change_esp(self, change):
-        """Calls change() with a copy of the EFI system partition, for mtools, and writes it back."""
-        offset, size = self.partitions()[0][1:]
+    def copy_esp(self):
+        """Makes a copy of the EFI system partition, for mtools."""
         file = os.path.join(self.dir, 'esp.img')
         with open(file, 'wb') as f:
-            f.write(self.read_disk(offset, size))
+            f.write(self.read_disk(*self.partitions()[0][1:]))
+        return file
+
+    def change_esp(self, change):
+        """Calls change() with a copy of the EFI system partition and writes it back."""
+        file = self.copy_esp()
         change(file)
         with open(file, 'rb') as f:
-            self.write_disk(offset, f.read())
+            self.write_disk(self.partitions()[0][1], f.read())
 
     def kill(self):
         if self.process and self.process.poll() is None:
@@ -282,6 +320,71 @@ class VM:
         if check and output.group(1) != '0':
             raise TestError(f'{self.name}: "{command}" ended with {output.group(1)}\n{text}')
         return text
+
+
+class PhysicalMachine(VM):
+    """A VM with the hardware of a physical machine: SATA disks, two network cards, only a USB
+    keyboard, and the stick with the installer."""
+    MACHINE = 'q35,smm=on,i8042=off'
+    CARD = 'e1000e'
+
+    def make_disks(self, image):
+        self.stick = os.path.join(self.dir, 'stick.raw')
+        shutil.copyfile(re.sub(r'gneis-vm-([^/]*)\.qcow2$', r'gneis-installer-\1.raw', image), self.stick)
+        self.stick_is_in = True
+        sh('qemu-img', 'create', '-q', '-f', 'qcow2', self.disk, '8G')
+        self.disks = []
+
+    def add_disk(self, file, model, serial):
+        self.disks.append((file, model, serial))
+
+    def disk_devices(self):
+        for number, (_, model, serial) in enumerate(self.disks):
+            yield f'ide-hd,bus=ide.{number},drive=disk{number},model={model},serial={serial}'
+
+    def hardware(self):
+        arguments = ['-device', f'{self.CARD},netdev=net,mac={self.mac}', '-device', 'igb,id=card2,mac=52:54:00:67:6f:01',
+                     '-device', 'qemu-xhci', '-device', 'usb-kbd']
+        for number, ((file, _, _), device) in enumerate(zip(self.disks, self.disk_devices())):
+            arguments += ['-drive', f'if=none,id=disk{number},format=qcow2,file={file}', '-device', device]
+        if self.stick_is_in:
+            arguments += ['-drive', f'if=none,id=stick,format=raw,file={self.stick}',
+                          '-device', 'usb-storage,drive=stick,removable=on,bootindex=1']
+        return arguments
+
+    def start(self):
+        super().start()
+        assert 'return' in self.qmp('set_link', name='card2', up=False)  # this card has no cable
+
+    def change_settings(self, text):
+        """Writes gneis.conf on the last partition of the stick, or removes it."""
+        self.settings_text = text
+        image, file = f'{self.stick}@@{self.partitions(self.stick, 512)[-1][1]}', os.path.join(self.dir, 'gneis.conf')
+        if text is None:
+            sh('mdel', '-i', image, '::/gneis.conf')
+        else:
+            with open(file, 'w', encoding='ascii') as f:
+                f.write(text)
+            sh('mcopy', '-D', 'o', '-i', image, file, '::/gneis.conf')
+
+    def type(self, text):
+        """Types on the USB keyboard. The keys have the names of an American one, the system has a Swiss one."""
+        names = {'y': 'z', 'z': 'y', '-': 'slash', '\n': 'ret', ' ': 'spc'}
+        for character in text:
+            key = names.get(character.lower(), character.lower())
+            keys = (['shift'] if character.isupper() else []) + [key]
+            assert 'return' in self.qmp('send-key', keys=[{'type': 'qcode', 'data': name} for name in keys])
+            time.sleep(0.15 * SLOW)
+
+
+class NvmeMachine(PhysicalMachine):
+    """The same with NVMe disks that have sectors of 4096 bytes."""
+    SECTOR = 4096
+    CARD = 'igb'
+
+    def disk_devices(self):
+        for number, (_, _, serial) in enumerate(self.disks):
+            yield f'nvme,drive=disk{number},serial={serial},logical_block_size=4096,physical_block_size=4096'
 
 
 class Console:

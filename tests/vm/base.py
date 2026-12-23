@@ -263,7 +263,8 @@ def headless(t):
 
 @scenario(settings='ADDRESS=10.77.1.10\nSSH=maybe\nROOT_PASSWORD=secret\nCOLOUR=blue\n')
 def refused_settings(t):
-    """Invalid settings are refused as a whole and the console says why."""
+    """Invalid settings are refused as a whole and the console says why. Better ones from the host
+    are the way back in."""
     vm = t.vm
     with t.check('the console lists the problems and stays locked', needed=True):
         vm.console.expect(r'The settings passed by the host were refused', 90 * SLOW)
@@ -275,3 +276,9 @@ def refused_settings(t):
     with t.check('nobody can log in on the console'):
         vm.console.expect(r'login: $', 10 * SLOW)
         refused_login(vm, 'secret')
+    vm.kill()
+    t.change_settings(HEADLESS)
+    vm.start()
+    with t.check('new settings from the host open SSH at the next start'):
+        wait_for_port(vm, 22, 90)
+        assert over_ssh(t)('hostname').strip() == 'web1'
