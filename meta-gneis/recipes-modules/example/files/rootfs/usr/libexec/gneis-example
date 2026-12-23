@@ -1,0 +1,5 @@
+#!/bin/sh
+# Reads a request up to its empty line and answers with the greeting.
+while read -r line && [ "${line%?}" ]; do :; done
+printf 'HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nConnection: close\r\n\r\n'
+echo "$(cat /var/lib/example/greeting) $(hostname)"

@@ -1,0 +1,10 @@
+[Unit]
+Description=Port of the example module
+
+[Socket]
+ListenStream=8080
+Accept=yes
+MaxConnections=16
+
+[Install]
+WantedBy=gneis-module@example.service

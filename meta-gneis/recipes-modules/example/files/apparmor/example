@@ -1,0 +1,8 @@
+profile example flags=(attach_disconnected) {
+	include <gneis-base>
+	/usr/bin/busybox mrix,
+	/usr/libexec/gneis-example r,
+	/var/lib/example/greeting r,
+	network inet stream,
+	network inet6 stream,
+}

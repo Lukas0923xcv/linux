@@ -1,0 +1,9 @@
+Example of a module, a web server that greets
+
+It answers on TCP port 8080 with the text in /var/lib/example/greeting and the
+name of this system. Open the port for those who should reach it:
+
+  gneis port open 8080/tcp --from SUBNET
+
+Nothing about the base gets weaker. The settings below are only there to show
+where they belong.

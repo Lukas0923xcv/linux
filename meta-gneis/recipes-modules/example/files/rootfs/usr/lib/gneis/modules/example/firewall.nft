@@ -1,0 +1,4 @@
+# Rules go into the chains services, clients and forwarded, see
+# /usr/lib/gneis/firewall.nft. A port that everyone may reach needs a rule here,
+# "gneis port open" is for all others.
+add rule inet gneis services iif lo tcp dport 8080 accept

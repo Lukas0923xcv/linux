@@ -1,0 +1,36 @@
+[Unit]
+Description=Answer of the example module
+
+[Service]
+# Someone who hangs up early is not a failure of this system.
+ExecStart=-/usr/libexec/gneis-example
+StandardInput=socket
+StandardError=journal
+RuntimeMaxSec=10
+
+AppArmorProfile=example
+CapabilityBoundingSet=
+DynamicUser=yes
+IPAddressDeny=any
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+NoNewPrivileges=yes
+PrivateDevices=yes
+PrivateNetwork=yes
+ProtectClock=yes
+ProtectControlGroups=yes
+ProtectHome=yes
+ProtectHostname=yes
+ProtectKernelLogs=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+ProtectProc=invisible
+ProtectSystem=strict
+RestrictAddressFamilies=AF_UNIX
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+UMask=0077
