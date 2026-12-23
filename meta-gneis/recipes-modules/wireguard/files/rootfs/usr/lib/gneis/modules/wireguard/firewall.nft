@@ -1,0 +1,2 @@
+add rule inet gneis services udp dport 51820 accept
+add rule inet gneis clients udp sport 51820 accept

@@ -1,0 +1,14 @@
+Encrypted tunnels to other machines (WireGuard)
+
+systemd-networkd makes the tunnels from /etc/gneis/wireguard/NAME.netdev and
+NAME.network, README.md has an example. After a change:
+
+  systemctl reload gneis-wireguard
+
+UDP port 51820 is open to everyone while the module is installed. WireGuard does not
+answer a stranger. What comes through a tunnel meets the same firewall as everything
+else, so open a port for the addresses in the tunnel, for SSH next to those from before:
+
+  gneis ssh enable --from '192.168.1.0/24 10.9.0.0/24'
+
+This system is the end of its tunnels. It does not pass packets on to other machines.

@@ -1,0 +1,21 @@
+#!/bin/sh
+# systemd-networkd runs as a user of its own and cannot look into /etc/gneis, so it
+# gets copies of the files. The ones with a key in them are for nobody else.
+# usage: gneis-wireguard start|stop
+set -eu
+
+from=/etc/gneis/wireguard to=/run/systemd/network
+rm -f $to/70-wireguard-*
+if [ "$1" = start ]; then
+	for file in "$from"/*.netdev "$from"/*.network; do
+		[ ! -f "$file" ] || install -m 640 -g systemd-network "$file" "$to/70-wireguard-${file##*/}"
+	done
+fi
+# A tunnel whose file is gone.
+for name in $(wg show interfaces); do
+	cat $to/70-wireguard-*.netdev 2>/dev/null | grep -q "^Name= *$name *$" || ip link delete "$name" type wireguard
+done
+# While the system starts, systemd-networkd comes later and finds the files. Otherwise it
+# has to read them now, and not wait for the end of this script as the units say.
+! systemctl is-active --quiet systemd-networkd.service ||
+	systemctl --job-mode=ignore-dependencies reload systemd-networkd.service

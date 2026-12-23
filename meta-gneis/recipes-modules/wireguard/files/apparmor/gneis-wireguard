@@ -1,0 +1,16 @@
+# Gives the files of the tunnels to systemd-networkd.
+profile gneis-wireguard flags=(attach_disconnected) {
+	include <gneis-base>
+	/usr/bin/{busybox,systemctl,wg} mrix,
+	/usr/libexec/gneis-wireguard r,
+
+	capability chown,
+	capability net_admin,
+	network inet dgram,
+	network netlink raw,
+
+	/proc/sys/kernel/ngroups_max r,
+	/run/systemd/network/{,**} rw,
+	/run/systemd/private rw,
+	/var/lib/gneis/config/wireguard/{,**} r,
+}
