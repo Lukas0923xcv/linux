@@ -1,0 +1,61 @@
+[Unit]
+Description=Containers of docker
+Documentation=https://docs.docker.com/engine/
+Requires=docker.socket
+After=docker.socket network-online.target
+Wants=network-online.target
+
+[Service]
+Type=notify-reload
+ExecStart=/usr/bin/dockerd --host=fd:// --pidfile=/run/docker/docker.pid \
+	--firewall-backend=nftables --userland-proxy=false \
+	--userns-remap=nobody:nogroup --no-new-privileges --init-path=/usr/bin/catatonit \
+	--exec-opt=native.cgroupdriver=cgroupfs --log-driver=journald
+ExecStopPost=/usr/libexec/gneis-docker-stop
+KillMode=mixed
+OOMScoreAdjust=-500
+Restart=on-failure
+RestartSec=5
+# docker gives the second one to the root of its containers, who must not see the first.
+RuntimeDirectory=docker docker.1878982656.1878982656
+RuntimeDirectoryMode=0700
+TimeoutStartSec=5min
+TimeoutStopSec=2min
+
+# All containers run in the control group of this service, below the daemon, and leave
+# some processes for the rest of the system.
+Delegate=yes
+DelegateSubgroup=daemon
+ProtectControlGroups=private
+TasksMax=80%
+
+# What this service may not do, no container can. What is not limited here, containers
+# need: a file system of their own with a fresh /proc and /sys, user namespaces, and
+# programs that change the user.
+CapabilityBoundingSet=~CAP_AUDIT_CONTROL CAP_AUDIT_READ CAP_BLOCK_SUSPEND CAP_BPF CAP_LINUX_IMMUTABLE
+CapabilityBoundingSet=~CAP_MAC_ADMIN CAP_MAC_OVERRIDE CAP_PERFMON CAP_SYS_BOOT CAP_SYS_MODULE
+CapabilityBoundingSet=~CAP_SYS_PACCT CAP_SYS_RAWIO CAP_SYS_TIME CAP_SYSLOG CAP_WAKE_ALARM
+LockPersonality=yes
+PrivateDevices=yes
+PrivateTmp=disconnected
+ProtectClock=yes
+ProtectHome=yes
+ProtectHostname=private
+ProtectKernelModules=yes
+ProtectSystem=strict
+ReadWritePaths=/var/lib/docker
+RestrictAddressFamilies=AF_INET AF_INET6 AF_NETLINK AF_PACKET AF_UNIX
+RestrictRealtime=yes
+SystemCallArchitectures=native
+SystemCallFilter=~@clock @cpu-emulation @module @obsolete @raw-io @reboot @swap
+SystemCallErrorNumber=EPERM
+# The programs that look after a container always have their sockets here. The service
+# k3s has a directory of its own in the same place.
+TemporaryFileSystem=/run/containerd:mode=0711
+# Neither the socket of systemd nor the settings and keys of the rest of the system
+TemporaryFileSystem=/run/systemd:ro /var/lib/gneis:ro
+BindReadOnlyPaths=/run/systemd/journal /run/systemd/notify /run/systemd/resolve
+BindReadOnlyPaths=/var/lib/gneis/config/docker
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,13 @@
+# The first network of docker has the bridge docker0, the others br- and a number.
+# docker has tables of its own for the addresses, and cannot open anything there that
+# is not open here.
+define docker = { "docker0", "br-*" }
+
+add rule inet gneis clients oifname $docker accept
+# Containers reach each other in the same network, where the way to the receiver is back
+# through the bridge that the packet came from.
+add rule inet gneis forwarded iifname $docker oifname $docker fib daddr . iif oif exists accept
+# A published port still needs "gneis port open ... --from".
+add rule inet gneis forwarded oifname $docker ct status dnat jump port_in_forwarded
+# From a container to the network: "gneis port open ... --to ... --containers".
+add rule inet gneis forwarded iifname $docker oifname != $docker jump port_out_forwarded

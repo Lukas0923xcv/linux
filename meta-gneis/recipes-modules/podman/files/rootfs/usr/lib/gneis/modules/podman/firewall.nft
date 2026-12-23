@@ -4,6 +4,10 @@
 # Containers find each other with the DNS server that podman starts on the bridge.
 add rule inet gneis services iifname "podman*" meta l4proto { tcp, udp } th dport 53 accept
 add rule inet gneis clients oifname "podman*" accept
+# Containers reach each other in the same network, where the way to the receiver is back
+# through the bridge that the packet came from. Such packets only pass here if docker or
+# k3s is installed as well.
+add rule inet gneis forwarded iifname "podman*" oifname "podman*" fib daddr . iif oif exists accept
 # A published port still needs "gneis port open ... --from".
 add rule inet gneis forwarded oifname "podman*" ct status dnat jump port_in_forwarded
 # From a container to the network: "gneis port open ... --to ... --containers".

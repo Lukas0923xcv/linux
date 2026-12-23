@@ -1,0 +1,20 @@
+Containers, started and watched by the service of docker
+
+Root in a container is no special user outside of it. An AppArmor profile and a filter
+for system calls limit it further. All containers share one range of user IDs, so they
+are less separate from each other than those of the module podman.
+
+Nothing gets in or out until you allow it:
+
+  gneis port open 443/tcp --to any
+                               let this system download images
+  gneis port open 8080/tcp --from SUBNET
+                               reach a port that a container publishes
+  gneis port open 443/tcp --to any --containers
+                               let the containers connect to others
+
+Settings go into /etc/docker/daemon.json. After a change: systemctl restart docker
+
+Weaker than the base: the system forwards packets, root may make user namespaces, and
+the service has most rights of root. Whoever can use its socket /run/docker.sock can do
+everything, so no container may get it.

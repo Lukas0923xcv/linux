@@ -1,0 +1,59 @@
+Make user namespaces without tracing
+
+A user namespace needs a process in it for a moment. containerd starts one that stops
+because it asks to be traced, which kernel.yama.ptrace_scope = 3 refuses to everybody.
+This one sleeps until containerd ends it.
+
+Upstream-Status: Inappropriate [only needed where tracing is switched off]
+
+diff --git a/core/mount/mount_idmapped_utils_linux.go b/core/mount/mount_idmapped_utils_linux.go
+index 6a6736c..5f7e6b1 100644
+--- a/core/mount/mount_idmapped_utils_linux.go
++++ b/core/mount/mount_idmapped_utils_linux.go
+@@ -35,16 +35,13 @@ func getUsernsFD(uidMaps, gidMaps []syscall.SysProcIDMap) (_ *os.File, retErr er
+ 
+ 	var pidfd int
+ 
+-	proc, err := os.StartProcess("/proc/self/exe", []string{"containerd[getUsernsFD]"}, &os.ProcAttr{
++	proc, err := os.StartProcess("/usr/bin/sleep", []string{"sleep", "infinity"}, &os.ProcAttr{
+ 		Sys: &syscall.SysProcAttr{
+ 			Cloneflags:  unix.CLONE_NEWUSER,
+ 			UidMappings: uidMaps,
+ 			GidMappings: gidMaps,
+-			// NOTE: It's reexec but it's not heavy because subprocess
+-			// be in PTRACE_TRACEME mode before performing execve.
+-			Ptrace:    true,
+-			Pdeathsig: syscall.SIGKILL,
+-			PidFD:     &pidfd,
++			Pdeathsig:   syscall.SIGKILL,
++			PidFD:       &pidfd,
+ 		},
+ 	})
+ 	if err != nil {
+diff --git a/pkg/sys/unshare_linux.go b/pkg/sys/unshare_linux.go
+index b9077d3..82c4b44 100644
+--- a/pkg/sys/unshare_linux.go
++++ b/pkg/sys/unshare_linux.go
+@@ -174,7 +174,7 @@ func startProcessWithUsernsLocked(targetHostUID int, unshareFlags uintptr, uidMa
+ 	}
+ 
+ 	var pidfd int
+-	proc, err := os.StartProcess("/proc/self/exe", []string{"UnshareAfterEnterUserns"}, &os.ProcAttr{
++	proc, err := os.StartProcess("/usr/bin/sleep", []string{"sleep", "infinity"}, &os.ProcAttr{
+ 		Sys: &syscall.SysProcAttr{
+ 			// clone new user namespace first and then unshare
+ 			Cloneflags:                 unix.CLONE_NEWUSER,
+@@ -182,11 +182,8 @@ func startProcessWithUsernsLocked(targetHostUID int, unshareFlags uintptr, uidMa
+ 			UidMappings:                uidMaps,
+ 			GidMappings:                gidMaps,
+ 			GidMappingsEnableSetgroups: true,
+-			// NOTE: It's reexec but it's not heavy because subprocess
+-			// be in PTRACE_TRACEME mode before performing execve.
+-			Ptrace:    true,
+-			Pdeathsig: syscall.SIGKILL,
+-			PidFD:     &pidfd,
++			Pdeathsig:                  syscall.SIGKILL,
++			PidFD:                      &pidfd,
+ 		},
+ 	})
+ 	if err != nil {

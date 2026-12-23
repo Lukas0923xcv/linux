@@ -1,0 +1,8 @@
+[Unit]
+Description=Commands for docker
+
+[Socket]
+ListenStream=/run/docker.sock
+SocketMode=0600
+# Without the module there is nobody left who could answer.
+RemoveOnStop=yes

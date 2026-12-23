@@ -1,0 +1,9 @@
+#!/bin/sh
+# docker leaves its firewall rules and networks behind, and makes them again when it
+# starts. After "gneis module remove" nothing of it may be left.
+for family in ip ip6; do
+	nft delete table $family docker-bridges 2>/dev/null
+done
+for link in /sys/class/net/docker0 /sys/class/net/br-*; do
+	[ ! -e "$link" ] || ip link delete "${link##*/}"
+done

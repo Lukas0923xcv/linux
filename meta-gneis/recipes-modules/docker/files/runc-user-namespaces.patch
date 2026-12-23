@@ -1,0 +1,29 @@
+Make user namespaces without tracing
+
+A user namespace needs a process in it for a moment. runc starts one that stops
+because it asks to be traced, which kernel.yama.ptrace_scope = 3 refuses to everybody.
+This one sleeps until runc ends it.
+
+Upstream-Status: Inappropriate [only needed where tracing is switched off]
+
+diff --git a/libcontainer/internal/userns/usernsfd_linux.go b/libcontainer/internal/userns/usernsfd_linux.go
+index 35ac373..fbef50b 100644
+--- a/libcontainer/internal/userns/usernsfd_linux.go
++++ b/libcontainer/internal/userns/usernsfd_linux.go
+@@ -94,15 +94,12 @@ func spawnProc(req Mapping) (*os.Process, error) {
+ 	// We don't need to use /proc/thread-self here because the exe mm of a
+ 	// thread-group is guaranteed to be the same for all threads by definition.
+ 	// This lets us avoid having to do runtime.LockOSThread.
+-	return os.StartProcess("/proc/self/exe", []string{"runc", "--help"}, &os.ProcAttr{
++	return os.StartProcess("/usr/bin/sleep", []string{"sleep", "infinity"}, &os.ProcAttr{
+ 		Sys: &syscall.SysProcAttr{
+ 			Cloneflags:                 unix.CLONE_NEWUSER,
+ 			UidMappings:                uidMappings,
+ 			GidMappings:                gidMappings,
+ 			GidMappingsEnableSetgroups: false,
+-			// Put the process into PTRACE_TRACEME mode to allow us to get the
+-			// userns without having a proper execve() target.
+-			Ptrace: true,
+ 		},
+ 	})
+ }
