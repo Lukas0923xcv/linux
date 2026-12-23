@@ -9,6 +9,7 @@ LIC_FILES_CHKSUM = "file://COPYING.LGPL;md5=a6f89e2100d9b6cdffcea4f398e37343 \
 # The recipe of meta-security always builds the Perl and Python tools and the
 # profiles for other programs as well. systemd needs the library, and the parser
 # compiles the profiles of Gneis during the build.
+PV = "4.0.3"
 SRC_URI = "git://gitlab.com/apparmor/apparmor.git;branch=apparmor-4.0;protocol=https"
 SRCREV = "b4dfdf50f50ed1d64161424d036a2453645f0cfe"
 S = "${UNPACKDIR}/${BP}/libraries/libapparmor"
