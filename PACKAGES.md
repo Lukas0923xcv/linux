@@ -29,7 +29,7 @@ In `gneis-image-vm`.
 | libc6 | C library |
 | libcom-err2 | Error messages of the two e2fsprogs programs |
 | libcrypt2 | Checks the password hash at the console login |
-| libcrypto3 | Cryptography for OpenSSH, systemd and disk encryption |
+| libcrypto3 | Cryptography for systemd, libcurl and disk encryption |
 | libcryptsetup12 | Opens the encrypted `/var` and checks signed module images |
 | libcurl4 | HTTPS for updates and for sending the journal to a log server |
 | libdevmapper | Sets up the encrypted `/var` and verified images in the kernel |
@@ -48,14 +48,14 @@ In `gneis-image-vm`.
 | libnpth0 | gpgv is linked with it |
 | libnss-systemd2 | Names for the accounts that systemd creates for a single service |
 | libseccomp | Limits the system calls of each service |
-| libssl3 | TLS, for libcurl |
+| libssl3 | TLS, for libcurl and systemd-resolved |
 | libsystemd-shared | Common code of the systemd programs |
 | libtss2 | Commands to the TPM, for systemd-cryptsetup and systemd-repart |
 | libtss2-mu0 | Encodes these commands |
 | libtss2-tcti-device0 | Sends them to the TPM device of the kernel |
 | libudev1 | Waits for new devices, for libdevmapper |
 | libuuid1 | Partition IDs, for libcryptsetup and libfdisk |
-| libz1 | Decompresses downloads, for libcurl and systemd-pull |
+| libz1 | Decompresses downloads, for systemd-pull |
 | libzstd1 | Compresses the journal |
 | locale-base-c | Belongs to glibc-binary-localedata-c |
 | nftables | Loads the firewall |
