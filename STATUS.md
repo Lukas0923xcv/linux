@@ -7,7 +7,7 @@ Last change: 23.12.2026
 | 1 `vm` image, network, SSH on request | finished | `fba90e2` |
 | 2 Secure Boot, verity, encrypted `/var` | finished | `0613d56` |
 | 3 Hardening | finished | `9a77ddc` |
-| 4 Module system, podman | finished | |
+| 4 Module system, podman | finished | `693f4ed` |
 | 5 Updates and rollback | in progress | |
 | 6 Remaining modules | in progress | |
 | 7 `metal` profile and installer | in progress | |
