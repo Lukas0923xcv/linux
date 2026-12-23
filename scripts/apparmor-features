@@ -8,7 +8,7 @@
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
-list=meta-gneis/recipes-core/gneis/files/apparmor-features
+list=meta-gneis/files/apparmor-common/features
 version=$(sed -n 's/^DISTRO_VERSION = "\(.*\)"/\1/p' meta-gneis/conf/distro/gneis.conf)
 kernel=${1:-/work/build/tmp/deploy/images/gneis-x86-64/bzImage}
 image=${2:-/work/images/gneis-vm-$version.raw}

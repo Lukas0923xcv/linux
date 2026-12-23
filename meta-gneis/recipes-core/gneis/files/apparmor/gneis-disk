@@ -5,7 +5,7 @@ profile gneis-disk flags=(attach_disconnected) {
 	/usr/lib/gneis/{,**} r,
 	/usr/lib/gneis/unlock rix,
 	/usr/sbin/{e2fsck,mke2fs,mkfs.ext4} mrix,
-	/etc/mke2fs.conf r,
+	/etc/{fstab,mke2fs.conf} r,
 
 	capability sys_admin,
 	capability sys_rawio,

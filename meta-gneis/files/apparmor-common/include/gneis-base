@@ -25,9 +25,11 @@ network unix stream,
 /run/systemd/notify w,
 /sys/fs/cgroup/system.slice/*.service/memory.pressure rw,
 
-# systemd may stop the program, the journal may look up who wrote a line.
+# systemd may stop the program, the journal may look up who wrote a line, and the removal
+# of a module looks for programs that still run in its profile.
 signal receive peer=unconfined,
 signal peer=@{profile_name},
 signal receive set=exists peer=systemd-journald,
 ptrace readby peer=unconfined,
 ptrace readby peer=systemd-journald,
+ptrace readby peer=gneis-module,

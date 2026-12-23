@@ -5,5 +5,5 @@ profile gneis-firewall {
 	capability net_admin,
 	network netlink raw,
 	/run/gneis/firewall.d/{,*.nft} r,
-	/usr/lib/gneis/firewall.nft r,
+	/usr/lib/gneis/{firewall.nft,modules/{,*/,*/firewall.nft}} r,
 }
