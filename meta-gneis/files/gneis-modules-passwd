@@ -1,0 +1,1 @@
+postgres:x:202:202::/var/lib/postgresql:/usr/sbin/nologin

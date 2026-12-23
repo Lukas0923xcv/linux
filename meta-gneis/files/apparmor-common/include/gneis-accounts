@@ -1,0 +1,5 @@
+# For programs that change to the account of a module. The name service of systemd finds it.
+/run/systemd/userdb/ r,
+/usr/lib/userdb/{,*} r,
+# It also asks for the ID of the machine, and goes on without it.
+deny /etc/machine-id r,

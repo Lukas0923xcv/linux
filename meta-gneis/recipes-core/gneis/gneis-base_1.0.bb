@@ -46,8 +46,10 @@ do_install() {
 	cp -R ${B}/policy ${D}${sysconfdir}/apparmor/earlypolicy
 	chmod -R u=rwX,go=rX ${D}${sysconfdir}/apparmor
 	ln -s ../var/lib/gneis/config ${D}${sysconfdir}/gneis
-	# A fixed place in the software of modules. Without the module it leads nowhere.
+	# Fixed places in the software of modules. Without the module they lead nowhere.
 	ln -s ../var/lib/gneis/config/containers ${D}${sysconfdir}/containers
+	ln -s ../var/lib/gneis/config/docker ${D}${sysconfdir}/docker
+	ln -s ../var/lib/gneis/config/rancher ${D}${sysconfdir}/rancher
 	ln -s multi-user.target ${D}${systemd_system_unitdir}/default.target
 	printf '%b\n' "${GNEIS_MODULE_LIST}" > ${D}${nonarch_libdir}/gneis/module-list
 	[ -f ${GNEIS_UPDATE_KEY} ] || bbfatal "${GNEIS_UPDATE_KEY} is missing. Run: make keys build"

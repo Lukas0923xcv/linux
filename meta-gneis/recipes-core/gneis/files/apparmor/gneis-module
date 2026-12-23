@@ -18,6 +18,10 @@ profile gneis-module flags=(attach_disconnected) {
 	capability sys_module,
 	capability sys_resource,
 
+	# Who the accounts of the module are.
+	/run/systemd/userdb/ r,
+	/usr/lib/userdb/{,*} r,
+
 	/proc/ r,
 	/proc/*/attr/current r,
 	/proc/modules r,
