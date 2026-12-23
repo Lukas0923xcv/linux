@@ -36,6 +36,8 @@ key1='ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIJ8mXe8fZ0m0Jm3Ck0m2n2n0v0s0l0y1k3s5F7
 hash6="\$6\$abcdefgh\$$(printf '%086d' 0)"
 
 for v in gneis web-1 web1.example.net A a.b.c; do check good HOSTNAME "$v"; done
+for v in auto manual; do check good UPDATE "$v"; done
+for v in on off no yes Auto; do check bad UPDATE "$v"; done
 for v in -a a- .a a. a..b 'a b' 'a;b' "a\$(id)" "$(printf '%065d' 1)"; do check bad HOSTNAME "$v"; done
 for v in eth0 ens18 enp1s0f0 br-lan vlan.10; do check good INTERFACE "$v"; done
 for v in .. . -x 'a b' a/b 'a]' 0123456789abcdef '*'; do check bad INTERFACE "$v"; done
@@ -189,6 +191,21 @@ case $(settings_check "$conf") in *hunter2*)
 	fail=1
 	;;
 esac
+
+count=$((count + 1))
+cat >"$conf" <<-END
+	HOSTNAME=web1
+	NEW_SETTING=1
+	#OLD_SETTING=1
+	NOT_SET=
+	SSH_KEY=$key1
+	SSH_KEY=$key1
+	NEW_SETTING=2
+END
+if [ "$(settings_unknown "$conf")" != NEW_SETTING ]; then
+	echo "FAIL  the settings that only another version knows"
+	fail=1
+fi
 
 [ $fail -eq 0 ] && echo "PASS  $count settings cases"
 exit $fail

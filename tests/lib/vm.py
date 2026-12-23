@@ -60,6 +60,7 @@ class VM:
         self.host, self.foreign, self.address = f'{self.net}.1', f'{self.foreign_net}.1', f'{self.net}.10'
         self.subnet = f'{self.net}.0/24'
         self.process = self.swtpm = self.console = self.recovery_key = None
+        self.clock = 'utc'  # or a time such as 2026-12-24T12:00:00, at which the next start begins
         self.helpers = []
 
     # Network -----------------------------------------------------------------
@@ -80,7 +81,7 @@ class VM:
         command = [
             'qemu-system-x86_64', '-nodefaults', '-display', 'none', '-no-user-config', '-no-reboot',
             '-machine', 'q35,smm=on', '-accel', 'kvm' if KVM else 'tcg,thread=multi', '-cpu', cpu,
-            '-smp', '2', '-m', str(self.memory), '-uuid', self.uuid,
+            '-smp', '2', '-m', str(self.memory), '-uuid', self.uuid, '-rtc', f'base={self.clock}',
             '-global', 'driver=cfi.pflash01,property=secure,value=on',
             '-drive', f'if=pflash,format=raw,unit=0,readonly=on,file={OVMF_CODE}',
             '-drive', f'if=pflash,format=raw,unit=1,file={self.vars}',
@@ -173,13 +174,14 @@ class VM:
         state = os.path.join(self.dir, 'tpm')
         os.rename(state, f'{state}-{uuid.uuid4().hex[:6]}')
 
-    # The disk, while the VM is off -------------------------------------------
+    # The disk ----------------------------------------------------------------
 
     def read_disk(self, offset, size):
         file = os.path.join(self.dir, 'read.raw')
         skip, blocks = offset // 4096, (size + 4095) // 4096
         # QEMU 8 counts the skipped blocks too. Later versions only copy more than needed.
-        sh('qemu-img', 'dd', '-f', 'qcow2', '-O', 'raw', 'bs=4096', f'skip={skip}', f'count={skip + blocks}',
+        # -U reads it while the VM runs too, and finds what a power cut would leave.
+        sh('qemu-img', 'dd', '-U', '-f', 'qcow2', '-O', 'raw', 'bs=4096', f'skip={skip}', f'count={skip + blocks}',
            f'if={self.disk}', f'of={file}')
         with open(file, 'rb') as f:
             data = f.read(size)

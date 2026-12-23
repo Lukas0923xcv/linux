@@ -10,9 +10,10 @@ from vm import SLOW, TestError, sh
 LOGIN = STATIC + 'ROOT_PASSWORD={password}\n'
 
 
-def boot_image(file):
+def boot_image(file, version=''):
     """The path of the kernel image in a copy of the EFI system partition."""
-    return '::/EFI/Linux/' + re.search(r'gneis_\S+\.efi', sh('mdir', '-b', '-i', file, '::/EFI/Linux')).group()
+    pattern = rf'gneis_{re.escape(version)}\S*\.efi'
+    return '::/EFI/Linux/' + re.search(pattern, sh('mdir', '-b', '-i', file, '::/EFI/Linux')).group()
 
 
 def answer(vm, prompt, text, timeout=30):

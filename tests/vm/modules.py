@@ -5,6 +5,7 @@ import os
 import re
 import shutil
 import struct
+import tempfile
 import time
 
 from base import HEADLESS, HERE, check_confinement, over_ssh, page, reachable, serve, wait_for_port
@@ -28,16 +29,16 @@ STATE = {
 # What changes by itself on a running system or with every start.
 VOLATILE = re.compile(
     r'/run/(log/|systemd/(journal|transient|units|ask-password|netif|timesync|propagate|inaccessible|tpm-rng)|udev/|cryptsetup)'
-    r'|/var/(log/|lib/(systemd/|gneis/ssh|private$|gneis-fetch$|gneis/modules$)|tmp/)|/tmp/|/run/gneis/fetch'
+    r'|/var/(log/|lib/(systemd/|gneis/ssh|gneis/update-checked$|private$|gneis-fetch$|gneis/modules$)|tmp/)|/tmp/|/run/gneis/fetch'
     r'|^fs/\S*(-nr|-state)|^fs/(epoll|binfmt)|^kernel/(random|ns_last_pid|pty|tainted|hostname)|^net/netfilter/nf_conntrack_(count|max|buckets)'
     # A random number, and limits that the kernel takes from the free RAM at the start.
     r'|^net/ipv4/(tcp_fastopen_key|tcp_[rw]?mem|udp_mem) |^vm/(user_reserve|min_free)_kbytes '
-    r'|session-|sshd|run-|systemd-(tmpfiles-clean|journal)|gneis-fetch@|/dev/|\.device |-sh|^\S*(cat|tr|find|ps|sh) ')
+    r'|session-|sshd|run-|systemd-(tmpfiles-clean|journal)|gneis(-|\\x2d)(fetch|update|verify)|/dev/|\.device |-sh|^\S*(cat|tr|find|ps|sh) ')
 # What a module leaves until the next restart, all of it without any effect: empty
 # directories, units that ran once, the slices that systemd made for its units, and
 # the message that it was not activated.
 UNTIL_RESTART = re.compile(
-    r'^files: \+ /run/(extensions|gneis/(modules|problems)|systemd/(dissect-root|dynamic-uid|nspawn(/locks)?|sysext))$'
+    r'^files: \+ /run/(extensions|gneis/(lock|modules|problems)|systemd/(dissect-root|dynamic-uid|nspawn(/locks)?|sysext))$'
     r'|^units: . (gneis-modules(-start)?|systemd-sysext|systemd-networkd-wait-online)\.service |^units: . network-online\.target '
     r'|^units: \+ system-\S+\.slice '
     r'|^control groups: \+ /sys/fs/cgroup/system\.slice/system-[^/]+\.slice$')
@@ -108,6 +109,25 @@ def start_server(t, name, directory):
     return server
 
 
+def offer(t, name=''):
+    """Lets the update server offer the files in this directory of the images, as links, because
+    they are large. Returns its directory."""
+    target = tempfile.mkdtemp(dir=t.vm.dir, prefix='published-')
+    shutil.copytree(os.path.join(os.path.dirname(t.run.image), name, 'server'), target,
+                    copy_function=os.symlink, dirs_exist_ok=True)
+    link = os.path.join(t.vm.dir, 'published')
+    os.symlink(target, link + '.new')
+    os.replace(link + '.new', link)
+    return link
+
+
+def replace(path, content):
+    """Puts a file in the place of a link, so that the original stays."""
+    with open(path + '.new', 'wb') as f:
+        f.write(content)
+    os.replace(path + '.new', path)
+
+
 def certificates(t):
     for name in ('authority', 'stranger'):
         certificate(t.vm.dir, name, '-addext', 'basicConstraints=critical,CA:TRUE')
@@ -135,8 +155,7 @@ def modules(t):
         image = f.read()
     with open(os.path.join(other_version, 'example_99.0.0.raw'), 'rb') as f:
         newer = f.read()
-    published = os.path.join(vm.dir, 'published')
-    shutil.copytree(images, published)
+    published = offer(t)
     certificates(t)
     serve(vm)
     vm.start()
@@ -190,16 +209,15 @@ def modules(t):
         server.wait()
     start_server(t, 'authority', published)
     with t.check('a changed module on the update server is refused'):
-        with open(os.path.join(published, name), 'wb') as f:
-            f.write(flipped(image, data[0] + data[1] // 2))
+        replace(os.path.join(published, name), flipped(image, data[0] + data[1] // 2))
         refused('gneis module add --yes example', r'the download failed')
     with t.check('a list of files that is not signed with the update key is refused'):
-        with open(os.path.join(published, 'SHA256SUMS'), 'r+', encoding='ascii') as f:
+        with open(os.path.join(published, 'SHA256SUMS'), encoding='ascii') as f:
             text = f.read()
-            f.seek(0)
-            f.write(re.sub(r'\S+(?=  ' + re.escape(name) + ')', sh('sha256sum', os.path.join(published, name)).split()[0], text))
+        text = re.sub(r'\S+(?=  ' + re.escape(name) + ')', sh('sha256sum', os.path.join(published, name)).split()[0], text)
+        replace(os.path.join(published, 'SHA256SUMS'), text.encode())
         refused('gneis module add --yes example', r'the download failed')
-    shutil.copytree(images, published, dirs_exist_ok=True)
+    offer(t)
 
     with t.check('"gneis module add" shows what changes and installs it', needed=True):
         text = run('gneis module add example </dev/null', 120, check=False)

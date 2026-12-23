@@ -1,0 +1,77 @@
+#!/bin/sh
+# Test of the decisions around an update, with a directory in the place of the boot
+# partition. Run it with the shell of the image:
+#   busybox sh tests/host/updates
+# shellcheck disable=SC2034 # update.sh uses the variables
+set -u
+here=$(cd "$(dirname "$0")" && pwd)
+ID=gneis VARIANT_ID=vm VERSION_ID='' STATE=$(mktemp -d) ESP=''
+fail=0 count=0
+
+die() {
+	echo "$*"
+	exit 1
+}
+# shellcheck source=meta-gneis/recipes-core/gneis/files/rootfs/usr/lib/gneis/update.sh
+. "$here/../../meta-gneis/recipes-core/gneis/files/rootfs/usr/lib/gneis/update.sh"
+
+expect() { # DESCRIPTION WANTED GOT
+	count=$((count + 1))
+	[ "$2" = "$3" ] || {
+		printf 'FAIL  %s\nwanted: %s\ngot:    %s\n' "$1" "$2" "$3"
+		fail=1
+	}
+}
+
+for v in 0.1.0 10.0 99.0.12; do expect "$v is a version" yes "$(is_version "$v" && echo yes)"; done
+for v in '' . 1..2 .1 1. 1.a 1/2 '1 2' '1*'; do expect "'$v' is no version" '' "$(is_version "$v" && echo yes)"; done
+expect '0.10.0 is newer than 0.9.0' yes "$(newer 0.10.0 0.9.0 && echo yes)"
+expect '0.9.0 is not newer than 0.10.0' '' "$(newer 0.9.0 0.10.0 && echo yes)"
+expect 'no version is newer than itself' '' "$(newer 0.9.0 0.9.0 && echo yes)"
+
+# "gneis update back" lets the older version start from now on, and nothing else.
+back() { # DESCRIPTION RUNNING WAITING DISK-BEFORE DISK-AFTER WAITING-AFTER
+	local name
+	ESP=$(mktemp -d)
+	WAITING=$ESP/waiting VERSION_ID=$2
+	mkdir -p "$ESP/EFI/Linux"
+	for name in $4; do : >"$ESP/EFI/Linux/gneis_$name.efi"; done
+	[ -z "$3" ] || echo "$3" >"$WAITING"
+	(update_back) >"$ESP/said"
+	expect "$1, the disk" "$5" "$(cd "$ESP/EFI/Linux" && echo * | sed 's/gneis_//g; s/\.efi//g')"
+	expect "$1, what starts next" "$6" "$(cat "$WAITING" 2>/dev/null)"
+}
+back 'the new version runs' 0.10.0 '' '0.9.0 0.10.0' '0.10.0+0-1 0.9.0' 0.9.0
+back 'the new version runs for the first time' 0.10.0 0.10.0 '0.9.0 0.10.0+2-1' '0.10.0+0-1 0.9.0' 0.9.0
+back 'the new version waits for its first start' 0.9.0 0.10.0 '0.9.0 0.10.0+3' '0.10.0+0-1 0.9.0' ''
+back 'the old version was chosen in the boot menu' 0.9.0 '' '0.9.0 0.10.0' '0.10.0+0-1 0.9.0' ''
+back 'the new version did not work' 0.9.0 '' '0.9.0 0.10.0+0-3' '0.10.0+0-3 0.9.0' ''
+back 'there is one version' 0.9.0 '' 0.9.0 0.9.0 ''
+
+# What systemd says about services that it starts again and again. On one of them it gives
+# up while it answers the first question.
+systemctl() {
+	case $1 in
+		--failed)
+			echo 'bad.service loaded failed failed Something'
+			[ ! -f "$STATE/asked" ] || echo 'gave-up.service loaded failed failed Something'
+			;;
+		show)
+			: >"$STATE/asked"
+			now=$(cut -d . -f 1 /proc/uptime)
+			printf 'NRestarts=%s\nId=%s.service\nActiveState=%s\nActiveEnterTimestampMonotonic=%s000000\n\n' \
+				0 normal active $((now - 10)) \
+				3 starts-again-and-again active $((now - 10)) \
+				1 recovered active $((now - 61)) \
+				12 waits-for-its-next-try activating 0 \
+				10 gave-up failed 0 \
+				2 ended inactive $((now - 10))
+			;;
+	esac
+}
+expect 'services that do not work' \
+	'bad.service gave-up.service starts-again-and-again.service waits-for-its-next-try.service' \
+	"$(failed_units | tr '\n' ' ' | sed 's/ $//')"
+
+[ $fail = 0 ] && echo "PASS  $count cases for updates"
+exit $fail

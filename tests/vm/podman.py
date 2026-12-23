@@ -5,13 +5,12 @@ import io
 import json
 import os
 import re
-import shutil
 import tarfile
 import time
 
 from base import HEADLESS, check_confinement, over_ssh, page, reachable, serve, wait_for_port
 from bench import scenario
-from modules import certificates, check_removed, snapshot, start_server
+from modules import certificates, check_removed, offer, snapshot, start_server
 from vm import SLOW
 
 IMAGE = 'registry.gneis.test/web:1'
@@ -78,8 +77,7 @@ def publish_web(registry, greeting):
 def podman(t):
     """podman: installed, a container by hand and one from Quadlet, restarted and removed."""
     vm, run = t.vm, over_ssh(t)
-    published = os.path.join(vm.dir, 'published')
-    shutil.copytree(os.path.join(os.path.dirname(t.run.image), 'server'), published)
+    published = offer(t)
     publish_web(published, 'first')
     certificates(t)
     serve(vm)

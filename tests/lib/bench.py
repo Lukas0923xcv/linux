@@ -104,6 +104,20 @@ class Run:
             vm.network_down()
         return bench
 
+    def save_journal(self, vm):
+        """What the system logged about a failure, if SSH is open. One that stopped is started again for it."""
+        end = time.monotonic() + 45 * machine.SLOW
+        with contextlib.suppress(Exception):
+            while time.monotonic() < end:
+                code, text = vm.ssh(self.key(), 'journalctl --no-pager --output=short-monotonic', timeout=60)
+                if code == 0:
+                    with open(os.path.join(vm.logs, 'journal.txt'), 'w', encoding='utf-8') as f:
+                        f.write(text)
+                    return
+                if vm.process.poll() is not None:
+                    vm.restart()
+                time.sleep(5)
+
     def one(self, index, name, function, options):
         options = {'firmware': self.firmware, **options}
         start = options.pop('start', True)
@@ -123,6 +137,8 @@ class Run:
         except Exception:  # pylint: disable=broad-except
             bench.report('the scenario ran to its end', False, 0, traceback.format_exc())
         finally:
+            if any(result['passed'] is False for result in bench.results):
+                self.save_journal(vm)
             vm.kill()
             vm.network_down()
         return bench
