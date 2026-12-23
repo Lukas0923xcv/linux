@@ -39,6 +39,13 @@ def refusals(t):
         assert text.startswith('success\n0\n'), 'the check itself is broken: ' + text
         text = service('-p PrivateUsers=yes', 'true')
         assert text.startswith('exit-code\n217\n'), text
+    with t.check('a service in the sandbox cannot write to /sys, /proc/sys and /run'):
+        write = ("sh -c 'true >/sys/devices/virtual/mem/null/uevent && echo sys; true >/proc/sys/kernel/printk && echo proc;"
+                 " mkdir /run/test && rmdir /run/test && echo run'")
+        text = service('-p ProtectSystem=yes', write)
+        assert 'sys\nproc\nrun\n' in text, 'the check itself is broken: ' + text
+        text = service('-p ProtectKernelTunables=yes -p ProtectSystem=strict', write)
+        assert text.count('Read-only file system') == 3, text
     with t.check('AppArmor stops a program at the limits of its profile'):
         file = '/usr/lib/gneis/gneis.conf.example'
         text = service('-p AppArmorProfile=gneis-settings', f'cat {file}')
