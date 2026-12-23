@@ -1,0 +1,53 @@
+[Unit]
+Description=Check the installed modules
+DefaultDependencies=no
+RequiresMountsFor=/var/lib/gneis
+ConditionDirectoryNotEmpty=/var/lib/gneis/modules
+Wants=systemd-udevd.service
+After=systemd-udevd.service
+Before=systemd-sysext.service gneis-settings.service
+Conflicts=shutdown.target
+Before=shutdown.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+RuntimeDirectory=extensions gneis
+RuntimeDirectoryPreserve=yes
+ExecStart=/usr/bin/gneis module boot
+UMask=0077
+
+# It mounts each image in a file system view of its own to read the description.
+# udev reports the devices for that over a socket of the main network namespace.
+AppArmorProfile=gneis-modules
+CapabilityBoundingSet=CAP_SYS_ADMIN
+DeviceAllow=/dev/loop-control rw
+DeviceAllow=/dev/mapper/control rw
+DeviceAllow=block-blkext rw
+DeviceAllow=block-device-mapper rw
+DeviceAllow=block-loop rw
+DevicePolicy=closed
+IPAddressDeny=any
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+NoNewPrivileges=yes
+PrivateTmp=disconnected
+ProtectClock=yes
+ProtectControlGroups=yes
+ProtectHome=yes
+ProtectHostname=yes
+ProtectKernelLogs=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+ProtectSystem=strict
+ReadWritePaths=/run
+RestrictAddressFamilies=AF_NETLINK AF_UNIX
+RestrictNamespaces=mnt
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service @mount
+SystemCallErrorNumber=EPERM
+
+[Install]
+WantedBy=sysinit.target

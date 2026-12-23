@@ -18,6 +18,8 @@ export LC_ALL=C PATH=/usr/bin:/usr/sbin
 STATE=/var/lib/gneis
 CONF=$STATE/config/gneis.conf
 RUN=/run/gneis
+# shellcheck source=meta-gneis/recipes-core/gneis/files/rootfs/usr/lib/gneis/modules.sh
+. /usr/lib/gneis/modules.sh
 HOST_KEY=$STATE/ssh/ssh_host_ed25519_key.pub
 
 usage() {
@@ -34,6 +36,16 @@ usage() {
 		gneis ssh status
 		gneis ssh enable [--key 'ssh-ed25519 ...'] [--from SUBNET]
 		gneis ssh disable
+		gneis module                    list the optional software
+		gneis module add NAME|FILE      check and install it, from the server or a file
+		gneis module remove NAME        remove it with its data, or add --keep-data
+		gneis module show NAME          what an installed module is and what it changes
+		gneis port                      list the ports that you opened in the firewall
+		gneis port open 443/tcp --from SUBNET|any
+		                                connections to this system and its containers
+		gneis port open 443/tcp --to SUBNET|any [--containers]
+		                                connections of this system, or of its containers
+		gneis port close ...            with the same words as "open"
 	END
 }
 
@@ -125,17 +137,36 @@ write_network() {
 	for address in $(get GATEWAY) $(get GATEWAY6); do echo "Gateway=$address"; done
 }
 
+address_match() { # saddr|daddr SUBNET|any
+	case $2 in any) ;; *:*) echo "ip6 $1 $2 " ;; *) echo "ip $1 $2 " ;; esac
+}
+
+outgoing() { # PORTS/PROTOCOL@SUBNET
+	local protocol=${1#*/}
+	echo "$(address_match daddr "${1#*@}")${protocol%%@*} dport ${1%%/*}"
+}
+
 write_firewall() {
-	local subnet server
-	server=$(log_server)
+	local rule server subnet ports protocol
+	server=$(url_server UPDATE_URL 443)
+	[ -z "$server" ] || echo "add rule inet gneis clients meta skuid \"gneis-fetch\" tcp dport ${server##*:} accept"
+	server=$(url_server LOG_URL 19532)
 	[ -z "$server" ] ||
 		echo "add rule inet gneis clients meta skuid \"systemd-journal-upload\" tcp dport ${server##*:} accept"
+	for rule in $(get PORT_IN); do
+		subnet=$(address_match saddr "${rule#*@}") ports=${rule%%/*} protocol=${rule#*/} protocol=${protocol%%@*}
+		echo "add rule inet gneis port_in $subnet$protocol dport $ports accept"
+		echo "add rule inet gneis port_in_forwarded ${subnet}meta l4proto $protocol ct original proto-dst $ports accept"
+	done
+	for rule in $(get PORT_OUT); do
+		echo "add rule inet gneis port_out $(outgoing "$rule") accept"
+	done
+	for rule in $(get PORT_OUT_CONTAINERS); do
+		echo "add rule inet gneis port_out_forwarded $(outgoing "$rule") accept"
+	done
 	[ "$(get SSH)" = on ] || return 0
 	for subnet in $(get SSH_FROM); do
-		case $subnet in
-			*:*) echo "add rule inet gneis services ip6 saddr $subnet tcp dport 22 accept" ;;
-			*) echo "add rule inet gneis services ip saddr $subnet tcp dport 22 accept" ;;
-		esac
+		echo "add rule inet gneis services $(address_match saddr "$subnet")tcp dport 22 accept"
 	done
 }
 
@@ -147,11 +178,11 @@ write_certificates() { # the public authorities and those of the owner
 	done
 }
 
-log_server() { # HOST:PORT from LOG_URL, by default the port of systemd-journal-remote
+url_server() { # KEY PORT: HOST:PORT from a setting, with the port to use if it names none
 	local server
-	server=$(get LOG_URL)
+	server=$(get "$1")
 	server=${server#https://} server=${server%%/*}
-	case $server in '' | *:*) echo "$server" ;; *) echo "$server:19532" ;; esac
+	case $server in '' | *:*) echo "$server" ;; *) echo "$server:$2" ;; esac
 }
 
 write_log_upload() {
@@ -160,7 +191,7 @@ write_log_upload() {
 	[ -n "$path" ] || return 0
 	path=${path#https://} path=${path%/}
 	case $path in */*) path=/${path#*/} ;; *) path= ;; esac
-	printf '[Upload]\nURL=https://%s\n' "$(log_server)$path"
+	printf '[Upload]\nURL=https://%s\n' "$(url_server LOG_URL 19532)$path"
 	echo "TrustedCertificateFile=/etc/ssl/certs/ca-certificates.crt"
 	if [ -s "$RUN/log-client.key" ]; then
 		printf 'ServerCertificateFile=%s\nServerKeyFile=%s\n' $client.crt $client.key
@@ -241,6 +272,35 @@ apply_now() {
 	else
 		systemctl stop sshd.socket
 	fi
+}
+
+port_list() {
+	local rule
+	for rule in $(get PORT_IN); do echo "${rule%%@*} --from ${rule#*@}"; done
+	for rule in $(get PORT_OUT); do echo "${rule%%@*} --to ${rule#*@}"; done
+	for rule in $(get PORT_OUT_CONTAINERS); do echo "${rule%%@*} --to ${rule#*@} --containers"; done
+}
+
+port_change() { # open|close PORTS/PROTOCOL --from|--to SUBNET|any [--containers]
+	local rule key other='' found=''
+	case "$# ${3:-} ${5:-}" in
+		'4 --from ') key=PORT_IN ;;
+		'4 --to ') key=PORT_OUT ;;
+		'5 --to --containers') key=PORT_OUT_CONTAINERS ;;
+		*) usage >&2 && exit 1 ;;
+	esac
+	for rule in $(get $key); do
+		if [ "$rule" = "$2@$4" ]; then found=1; else other="$other $rule"; fi
+	done
+	if [ "$1" = open ]; then
+		change $key "$2@$4$other" || exit 1
+	else
+		[ -n "$found" ] || die "that is not open, \"gneis port\" lists what is"
+		change $key "${other# }" || exit 1
+	fi
+	write_firewall | put "$RUN/firewall.d/10-gneis.nft" 600
+	systemctl reload-or-restart gneis-firewall.service
+	[ "$1" = open ] || echo "Connections that are open already stay until they end."
 }
 
 ssh_enable() {
@@ -400,7 +460,7 @@ disk() {
 }
 
 status() {
-	local failed
+	local names
 	echo "$PRETTY_NAME, kernel $(uname -r)"
 	echo "Host name     $(hostname)"
 	ip -o addr show | awk '$2 != "lo" && !/scope link/ { print "Address       " $2 " " $4 }'
@@ -410,7 +470,7 @@ status() {
 		echo "SSH           off"
 	fi
 	if [ -n "$(get LOG_URL)" ]; then
-		echo "Log server    $(log_server), $(systemctl show -P SubState gneis-log.service)"
+		echo "Log server    $(url_server LOG_URL 19532), $(systemctl show -P SubState gneis-log.service)"
 	fi
 	if systemctl --quiet is-active gneis-firewall.service; then
 		echo "Firewall      on"
@@ -418,12 +478,14 @@ status() {
 		echo "Firewall      NOT LOADED, the network stays down"
 	fi
 	disk | sed '1s/^/Disk          /; 1!s/^/              /'
-	failed=$(systemctl --failed --plain --no-legend | awk '{ printf "%s ", $1 }')
-	echo "Failed units  ${failed:-none}"
+	names=$(modules_installed | tr '\n' ' ')
+	echo "Modules       ${names:-none}"
+	names=$(systemctl --failed --plain --no-legend | awk '{ printf "%s ", $1 }')
+	echo "Failed units  ${names:-none}"
 }
 
 [ "$(id -u)" -eq 0 ] || die "only root can do this"
-install -d -m 700 "$STATE" "$STATE/config"
+[ -d "$STATE/config" ] || install -d -m 700 "$STATE" "$STATE/config"
 command=${1:-help}
 [ $# -eq 0 ] || shift
 case $command in
@@ -435,6 +497,14 @@ case $command in
 		;;
 	password) password ;;
 	disk) disk "$@" ;;
+	module) module "$@" ;;
+	port)
+		case ${1:-} in
+			'') port_list ;;
+			open | close) port_change "$@" ;;
+			*) usage >&2 && exit 1 ;;
+		esac
+		;;
 	ssh)
 		command=${1:-status}
 		[ $# -eq 0 ] || shift

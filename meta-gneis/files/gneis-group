@@ -25,4 +25,5 @@ systemd-network:x:192:
 systemd-resolve:x:193:
 systemd-timesync:x:194:
 systemd-journal-upload:x:195:
+gneis-fetch:x:196:
 nogroup:x:65534:

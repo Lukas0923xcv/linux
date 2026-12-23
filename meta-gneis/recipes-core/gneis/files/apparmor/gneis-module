@@ -1,0 +1,33 @@
+# Prepares the system for a module, and takes that back when it is removed.
+profile gneis-module flags=(attach_disconnected) {
+	include <gneis-base>
+	/usr/bin/{busybox,gneis,kmod,systemd-tmpfiles} mrix,
+	/usr/lib/systemd/systemd-sysctl mrix,
+	/usr/lib/gneis/{,**} r,
+	/usr/lib/modules/{,**} r,
+	/{etc,usr/lib}/modprobe.d/{,*} r,
+	/usr/lib/sysctl.d/{,*} r,
+
+	capability chown,
+	capability dac_override,
+	capability fowner,
+	capability fsetid,
+	capability kill,
+	capability mac_admin,
+	capability net_admin,
+	capability sys_module,
+	capability sys_resource,
+
+	/proc/ r,
+	/proc/*/attr/current r,
+	/proc/modules r,
+	/proc/sys/** rw,
+	ptrace read,
+	signal send set=kill,
+	/sys/kernel/security/apparmor/{.remove,.replace} w,
+	/sys/module/{,**} r,
+
+	# The directories that the module asks for in its tmpfiles.conf, and what it copies there.
+	/usr/share/{,**} r,
+	/{run,var}/{,**} rw,
+}

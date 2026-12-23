@@ -1,0 +1,42 @@
+[Unit]
+Description=Set up the module %i
+DefaultDependencies=no
+AssertPathIsDirectory=/usr/lib/gneis/modules/%i
+RequiresMountsFor=/var/lib
+After=systemd-sysext.service systemd-sysctl.service systemd-tmpfiles-setup.service gneis-firewall.service
+Before=network-pre.target
+Wants=network-pre.target
+Conflicts=shutdown.target
+Before=shutdown.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/bin/gneis module start %i
+ExecStop=/usr/bin/gneis module stop %i
+UMask=0077
+
+# It loads AppArmor profiles and kernel modules, changes the kernel settings that
+# the module names and makes its directories.
+AppArmorProfile=gneis-module
+CapabilityBoundingSet=CAP_CHOWN CAP_DAC_OVERRIDE CAP_FOWNER CAP_FSETID CAP_KILL
+CapabilityBoundingSet=CAP_MAC_ADMIN CAP_NET_ADMIN CAP_SYS_MODULE CAP_SYS_RESOURCE
+IPAddressDeny=any
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+NoNewPrivileges=yes
+PrivateDevices=yes
+PrivateTmp=disconnected
+ProtectClock=yes
+ProtectControlGroups=yes
+ProtectHome=yes
+ProtectHostname=yes
+ProtectKernelLogs=yes
+ProtectSystem=strict
+ReadWritePaths=/run /var
+RestrictAddressFamilies=AF_UNIX
+RestrictNamespaces=yes
+RestrictRealtime=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service @module
+SystemCallErrorNumber=EPERM

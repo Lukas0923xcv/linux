@@ -1,0 +1,7 @@
+# Podman and the others give their bridges and pairs an address themselves. Without this
+# file udev would replace it with one that it makes from the machine ID.
+[Match]
+Kind=bridge veth
+
+[Link]
+MACAddressPolicy=none

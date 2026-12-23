@@ -1,0 +1,39 @@
+[Unit]
+Description=Download version %i from the update server
+Documentation=man:systemd-sysupdate(8)
+After=network.target nss-lookup.target
+
+[Service]
+Type=oneshot
+# "gneis" writes what to download. SHA256SUMS on the server has to be signed with
+# the update key, and each file has to fit its line there.
+ExecStart=/usr/lib/systemd/systemd-sysupdate --definitions=/run/gneis/fetch --verify=yes update %i
+User=gneis-fetch
+StateDirectory=gneis-fetch
+StateDirectoryMode=0700
+TimeoutStartSec=2h
+
+AppArmorProfile=gneis-fetch
+CapabilityBoundingSet=
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+NoNewPrivileges=yes
+PrivateDevices=yes
+PrivateTmp=disconnected
+ProtectClock=yes
+ProtectControlGroups=yes
+ProtectHome=yes
+ProtectHostname=yes
+ProtectKernelLogs=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+ProtectProc=invisible
+ProtectSystem=strict
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+UMask=0077

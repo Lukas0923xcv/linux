@@ -18,5 +18,9 @@ iommu=force
 # "gneis" reads its settings from the same place itself and checks them.
 systemd.import_credentials=no
 
+# Modules need a signature that fits the certificate in the kernel. systemd would
+# also accept certificates from /etc and /run.
+systemd.allow_userspace_verity=no
+
 # On metal the machine ID comes from the firmware too, as it does in a VM.
 systemd.machine_id=firmware

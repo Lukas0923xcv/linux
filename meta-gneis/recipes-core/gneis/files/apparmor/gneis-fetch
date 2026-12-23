@@ -1,0 +1,19 @@
+# Downloads modules and updates. Everything it reads comes from the network.
+profile gneis-fetch flags=(attach_disconnected) {
+	include <gneis-base>
+	/usr/bin/{busybox,gpg,gpgv} mrix,
+	/usr/lib/systemd/{systemd-pull,systemd-sysupdate} mrix,
+	/usr/lib/systemd/import-pubring.pgp r,
+	/etc/ssl/{,**} r,
+
+	network inet dgram,
+	network inet stream,
+	network inet6 dgram,
+	network inet6 stream,
+
+	/run/gneis/ca-certificates.crt r,
+	/run/gneis/fetch/{,*} r,
+	/run/systemd/resolve/stub-resolv.conf r,
+	/tmp/{,**} rwk,
+	/var/lib/gneis-fetch/{,**} rwk,
+}

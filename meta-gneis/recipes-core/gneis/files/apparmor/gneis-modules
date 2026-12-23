@@ -1,0 +1,24 @@
+# Mounts the images of the modules to look at what they say about themselves.
+profile gneis-modules flags=(attach_disconnected) {
+	include <gneis-base>
+	/usr/bin/{busybox,gneis,systemd-dissect} mrix,
+	/usr/lib/gneis/{,**} r,
+
+	capability sys_admin,
+	network netlink raw,
+	mount,
+	umount,
+
+	/dev/{,**} r,
+	/dev/{loop-control,loop*,mapper/control} rwk,
+	/proc/devices r,
+	/run/extensions/{,*} rw,
+	/run/gneis/{,**} rw,
+	/run/systemd/dissect-root/ rw,
+	/run/systemd/dissect-root/** r,
+	/run/udev/{,**} rw,
+	/sys/{,**} r,
+	/sys/devices/virtual/block/loop*/queue/discard_max_bytes w,
+	/tmp/{,**} rw,
+	/var/lib/gneis/modules/{,*} rk,
+}

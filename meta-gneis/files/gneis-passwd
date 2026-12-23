@@ -4,4 +4,5 @@ systemd-network:x:192:192::/:/usr/sbin/nologin
 systemd-resolve:x:193:193::/:/usr/sbin/nologin
 systemd-timesync:x:194:194::/:/usr/sbin/nologin
 systemd-journal-upload:x:195:195::/:/usr/sbin/nologin
+gneis-fetch:x:196:196::/:/usr/sbin/nologin
 nobody:x:65534:65534::/:/usr/sbin/nologin

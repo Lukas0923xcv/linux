@@ -1,0 +1,17 @@
+[Unit]
+Description=Close the folder for unsigned extensions
+Documentation=man:systemd-sysext(8)
+# systemd-sysext also takes plain directories from there, and those have no
+# signature. The modules are linked in /run/extensions after a check.
+DefaultDependencies=no
+Conflicts=umount.target
+Before=local-fs.target umount.target
+
+[Mount]
+What=tmpfs
+Where=/var/lib/extensions
+Type=tmpfs
+Options=ro,nosuid,nodev,noexec,mode=0755,size=4k
+
+[Install]
+RequiredBy=local-fs.target
