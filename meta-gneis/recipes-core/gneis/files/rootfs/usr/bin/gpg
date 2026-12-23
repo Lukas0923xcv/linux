@@ -1,0 +1,13 @@
+#!/bin/sh
+# systemd-pull checks the signature of a download with
+#   gpg OPTIONS --homedir=DIR --keyring=FILE --verify SIGNATURE -
+# gpgv does this and nothing else, so the rest of GnuPG is not in the image.
+set -eu
+options=
+while [ "$1" != --verify ]; do
+	case $1 in --homedir=* | --keyring=*) options="$options $1" ;; esac
+	shift
+done
+shift
+# shellcheck disable=SC2086 # two options without spaces
+exec gpgv $options "$@"
