@@ -7,6 +7,7 @@ distro: gneis
 machine: gneis-x86-64
 target:
   - gneis-image-vm
+  - gneis-modules
   - gneis-tools-native
 
 repos:
@@ -34,6 +35,7 @@ repos:
     commit: e720cf76b3437f106682805e21e9dfcd0558d6ea
     layers:
       meta-oe:
+      meta-filesystems:
       meta-python:
       meta-networking:
       meta-webserver:
@@ -44,6 +46,13 @@ repos:
     commit: 3b3a25cf5d2dc252815b182daa0dbd6c9fb65d91
     layers:
       meta-tpm:
+
+  meta-virtualization:
+    url: https://git.yoctoproject.org/meta-virtualization
+    branch: wrynose
+    commit: 1ee467f53b170aa6a86283942c31885af15c3bb6
+    layers:
+      .:
 
 local_conf_header:
   gneis: |

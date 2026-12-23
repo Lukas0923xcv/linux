@@ -1,5 +1,5 @@
-# Only "nft -f" is used: no Python, no JSON, no line editor and no libgmp.
-PACKAGECONFIG = "mini-gmp"
+# No Python, no line editor and no libgmp. Podman passes its rules as JSON.
+PACKAGECONFIG = "json mini-gmp"
 
 do_install:append() {
 	# Example rules and the passive OS fingerprints.

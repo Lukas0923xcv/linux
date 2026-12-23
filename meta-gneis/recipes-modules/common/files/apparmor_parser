@@ -1,0 +1,6 @@
+#!/bin/sh
+# podman, docker and containerd only use AppArmor if they find a program with this
+# name. Here all profiles are compiled during the build and loaded by "gneis module",
+# so none of them gets to load one of its own.
+echo "apparmor_parser: only the profiles of the modules are used here" >&2
+exit 1
