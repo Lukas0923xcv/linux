@@ -1,7 +1,7 @@
 # Creates, unlocks and closes the encrypted disk.
 profile gneis-disk flags=(attach_disconnected) {
 	include <gneis-base>
-	/usr/bin/{busybox,mountpoint,systemd-ask-password,systemd-cryptenroll,systemd-cryptsetup,systemd-repart} mrix,
+	/usr/bin/{busybox,systemd-ask-password,systemd-cryptenroll,systemd-cryptsetup,systemd-repart} mrix,
 	/usr/lib/gneis/{,**} r,
 	/usr/lib/gneis/unlock rix,
 	/usr/sbin/{e2fsck,mke2fs,mkfs.ext4} mrix,

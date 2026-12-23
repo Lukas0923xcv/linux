@@ -8,6 +8,8 @@ export LC_ALL=C PATH=/usr/bin:/usr/sbin
 
 # shellcheck source=meta-gneis/recipes-core/gneis/files/rootfs/usr/lib/gneis/disk.sh
 . /usr/lib/gneis/disk.sh
+# shellcheck source=/dev/null
+. /usr/lib/os-release
 
 RUN=/run/gneis/disk
 passphrase=
@@ -59,9 +61,13 @@ disk=$(root_disk)
 part=$(var_partition "$disk")
 
 if ! secure_boot_is_on; then
+	how="On Proxmox, use an EFI disk without enrolled keys. The keys of Gneis are then
+installed at the next start."
+	# shellcheck disable=SC2153 # from os-release
+	[ "$VARIANT_ID" = vm ] || how="In the firmware, delete the Secure Boot keys. At the next start, hold down the
+space bar until a menu appears and choose \"Enroll Secure Boot keys: auto\"."
 	fail "Secure Boot is off or has other keys, so this system cannot protect its data.
-In the firmware, delete the Secure Boot keys. The keys of Gneis are then
-installed at the next start. On Proxmox, use an EFI disk without enrolled keys."
+$how"
 fi
 
 if [ -z "$part" ]; then
