@@ -8,7 +8,7 @@ Last change: 23.12.2026
 | 2 Secure Boot, verity, encrypted `/var` | finished | `0613d56` |
 | 3 Hardening | finished | `9a77ddc` |
 | 4 Module system, podman | finished | `693f4ed` |
-| 5 Updates and rollback | finished | |
+| 5 Updates and rollback | finished | `684b4fc` |
 | 6 Remaining modules | in progress | |
 | 7 `metal` profile and installer | in progress | |
 | 8 Full test run and docs | open | |
