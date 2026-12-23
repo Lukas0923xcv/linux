@@ -1,0 +1,5 @@
+# The complete list of what starts by itself on the stick.
+enable getty@.service
+enable tmp.mount
+enable var.mount
+disable *

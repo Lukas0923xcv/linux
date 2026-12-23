@@ -1,0 +1,14 @@
+[Unit]
+Description=Data of the installer, only in memory
+DefaultDependencies=no
+Conflicts=umount.target
+Before=local-fs.target umount.target
+
+[Mount]
+What=tmpfs
+Where=/var
+Type=tmpfs
+Options=mode=0755,nosuid,nodev,noexec,size=25%%
+
+[Install]
+RequiredBy=local-fs.target

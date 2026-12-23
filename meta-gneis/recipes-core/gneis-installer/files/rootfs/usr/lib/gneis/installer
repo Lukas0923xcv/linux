@@ -1,0 +1,217 @@
+#!/bin/sh
+# Installs Gneis from the USB stick on a disk of this machine. It runs on every console in
+# place of a login, and there is no shell. Nothing is written before somebody has typed the
+# serial number of a disk.
+#
+# The kernel checks every block of the root file system on the stick, and the files for the
+# disk are in it. So a stick that somebody changed does not get this far.
+set -eu
+umask 077
+export LC_ALL=C PATH=/usr/bin:/usr/sbin SYSTEMD_LOG_LEVEL=notice
+
+# shellcheck source=meta-gneis/recipes-core/gneis/files/rootfs/usr/lib/gneis/settings.sh
+. /usr/lib/gneis/settings.sh
+# shellcheck source=meta-gneis/recipes-core/gneis/files/rootfs/usr/lib/gneis/disk.sh
+. /usr/lib/gneis/disk.sh
+# shellcheck source=/dev/null
+. /usr/lib/os-release
+
+FILES=/usr/lib/gneis/install # from scripts/assemble
+CONF=/tmp/gneis.conf # each console has a /tmp of its own
+LOG=/tmp/log
+FAT=nosuid,nodev,noexec,umask=0077
+problems=
+
+restart() { # PROMPT
+	printf '\n%s' "$1"
+	read -r _ || exit 1 # nobody is there, and systemd starts this again
+	systemctl --no-ask-password reboot
+	sleep 1000
+}
+
+problem() {
+	problems="$problems
+$1
+"
+}
+
+text() { # printable characters without the spaces around them
+	tr -cd '\040-\176' | sed 's/^ *//; s/ *$//'
+}
+
+disks() { # prints the names of all disks, without the stick and others at USB
+	local dir stick
+	stick=$(root_disk)
+	for dir in /sys/class/block/*/device; do
+		dir=${dir%/device}
+		case $(readlink -f "$dir") in '' | */usb* | */"$stick") continue ;; esac
+		[ "$(cat "$dir/size")" = 0 ] || echo "${dir##*/}"
+	done
+}
+
+disk_model() {
+	local dir=/sys/class/block/$1/device
+	if [ -r "$dir/vpd_pg89" ]; then
+		# What a SATA disk says about itself. "model" only has the first 16 characters of
+		# the name. The bytes of each pair are swapped.
+		tail -c +115 "$dir/vpd_pg89" | head -c 40 | sed 's/\(.\)\(.\)/\2\1/g'
+	else
+		cat "$dir/model"
+	fi | text
+}
+
+disk_serial() {
+	local dir=/sys/class/block/$1/device
+	if [ -r "$dir/serial" ]; then # NVMe
+		cat "$dir/serial"
+	elif [ -r "$dir/vpd_pg80" ]; then # SATA and SAS, after a header of four bytes
+		tail -c +5 "$dir/vpd_pg80"
+	fi | text
+}
+
+disk_size() { awk '{ printf "%.1f GB", $1 * 512 / 1000000000 }' "/sys/class/block/$1/size"; }
+
+disk_partitions() {
+	local file count=0
+	for file in "/sys/class/block/$1/$1"*/partition; do
+		[ ! -e "$file" ] || count=$((count + 1))
+	done
+	case $count in
+	0) echo "no partition" ;;
+	1) echo "1 partition" ;;
+	*) echo "$count partitions" ;;
+	esac
+}
+
+has_gneis() {
+	grep -qs '^PARTNAME=gneis_' "/sys/class/block/$1/$1"*/uevent
+}
+
+disk_refused() { # DISK: prints why Gneis cannot be installed on it
+	local other serial
+	serial=$(disk_serial "$1")
+	if [ -z "$serial" ]; then
+		echo "it has no serial number"
+	elif [ "$(cat "/sys/class/block/$1/size")" -lt 3906250 ]; then
+		echo "it is smaller than 2 GB"
+	elif [ "$(cat "/sys/class/block/$1/ro")" != 0 ]; then
+		echo "it is write-protected"
+	else
+		for other in $(disks); do
+			[ "$other" != "$1" ] || continue
+			if [ "$(disk_serial "$other")" = "$serial" ]; then
+				echo "another disk has the same serial number"
+				return
+			fi
+			# The partitions of one version have the same IDs on every disk. With two of
+			# them, the machine could start from the wrong one.
+			if has_gneis "$other"; then
+				echo "another disk has Gneis already, remove that one first"
+				return
+			fi
+		done
+	fi
+}
+
+show_disks() {
+	local disk reason
+	for disk in $(disks); do
+		printf '\n  %s, %s, %s\n  Serial number: %s\n' "$(disk_model "$disk")" "$(disk_size "$disk")" \
+			"$(disk_partitions "$disk")" "$(disk_serial "$disk")"
+		reason=$(disk_refused "$disk")
+		[ -z "$reason" ] || echo "  It cannot be used: $reason."
+	done
+}
+
+read_settings() { # copies gneis.conf from the last partition of the stick and checks it
+	local reason
+	mount -r -t vfat -o $FAT "$(partition_number "$(root_disk)" 4)" $ESP
+	[ ! -f $ESP/gneis.conf ] || cat $ESP/gneis.conf >$CONF
+	umount $ESP
+	if [ ! -f $CONF ]; then
+		problem "gneis.conf is missing on the partition GNEIS of the stick."
+	elif ! reason=$(settings_check $CONF); then
+		problem "gneis.conf on the stick is not valid:
+$reason"
+	elif [ -z "$(settings_get ROOT_PASSWORD $CONF)" ] && [ "$(settings_get SSH $CONF)" != on ]; then
+		problem "gneis.conf on the stick has neither ROOT_PASSWORD nor SSH=on, so nobody could log
+in to the installed system."
+	fi
+}
+
+choose_disk() { # sets $target
+	local answer disk reason
+	target=
+	while [ -z "$target" ]; do
+		printf '\nType the serial number of the disk to erase: '
+		read -r answer || exit 1
+		[ -n "$answer" ] || continue
+		reason="no disk has this serial number"
+		for disk in $(disks); do
+			if [ "$(disk_serial "$disk")" = "$answer" ]; then
+				reason=$(disk_refused "$disk")
+				target=$disk
+				break
+			fi
+		done
+		if [ -n "$reason" ]; then
+			echo "Nothing was changed: $reason."
+			target=
+		fi
+	done
+}
+
+failed() {
+	echo "The installation failed. The disk does not start like this."
+	restart "Press Enter to restart: "
+}
+
+install_system() { # DISK
+	if ! mkdir /run/gneis-installer 2>/dev/null; then
+		echo "Another console is installing already."
+		exit 1
+	fi
+	trap failed EXIT
+	printf '\nInstalling on %s, serial number %s ...\n' "$(disk_model "$1")" "$(disk_serial "$1")"
+	if ! systemd-repart --dry-run=no --empty=force --no-pager --definitions=$FILES/repart.d "/dev/$1" >$LOG 2>&1; then
+		cat $LOG
+		exit 1
+	fi
+	mount -w -t vfat -o $FAT "$(partition_number "$1" 1)" $ESP
+	cp -R $FILES/esp/. $ESP
+	cat $CONF >$ESP/gneis.conf
+	bootctl install --esp-path=$ESP --entry-token=machine-id --random-seed=no \
+		--efi-boot-option-description=Gneis >/dev/null ||
+		echo "The firmware refused an entry for its boot menu. If the machine does not start from
+the disk by itself, choose the disk in the firmware."
+	umount $ESP
+	sync
+	trap - EXIT
+}
+
+printf '\n%s\n\nThis installs Gneis on one disk and erases everything on it.\n' "Gneis installer $VERSION_ID"
+secure_boot_is_on || problem 'Secure Boot is off. Restart from the stick, and in the first menu choose
+"Enroll Secure Boot keys: auto". The menu has this line only after all Secure Boot keys
+were deleted in the firmware, which many of them call the setup mode.'
+read_settings
+[ -n "$(disks)" ] || problem "There is no SATA or NVMe disk. If the machine has one, the firmware may hide it: its SATA
+controller has to be in the mode AHCI, without RAID."
+if [ -n "$problems" ]; then
+	printf '\nThis is missing:\n%s' "$problems"
+	restart "Press Enter to restart: "
+fi
+if has_tpm; then
+	echo "The TPM will unlock the disk at every start."
+else
+	echo "There is no TPM 2.0, so somebody has to type a passphrase at every start. If the machine
+has a TPM, turn it on in the firmware before you go on."
+fi
+show_disks
+choose_disk
+install_system "$target"
+cat <<-END
+
+	Gneis is on the disk. At its first start it reads gneis.conf and encrypts the rest of the
+	disk. Until then gneis.conf is not protected. The first login shows the recovery key.
+	END
+restart "Press Enter to restart, then remove the stick: "

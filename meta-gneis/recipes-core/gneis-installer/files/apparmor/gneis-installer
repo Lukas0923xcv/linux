@@ -1,0 +1,30 @@
+# Shows the disks and writes to the one that was chosen.
+profile gneis-installer flags=(attach_disconnected) {
+	include <gneis-base>
+	/usr/bin/{bootctl,busybox,systemctl,systemd-repart} mrix,
+	/usr/bin/{mount,umount}.util-linux mrix,
+	/usr/sbin/mkfs.fat mrix,
+	/usr/lib/gneis/{,**} r,
+	/usr/lib/gneis/installer rix,
+	/usr/lib/systemd/boot/efi/{,*} r,
+
+	capability sys_admin,
+	network netlink raw,
+	mount options=(rw, move) -> /efi/,
+	umount /efi/,
+
+	/dev/{,**} rwk,
+	/efi/{,**} rw,
+	/etc/machine-id r,
+	/proc/1/environ r,
+	/proc/{devices,swaps} r,
+	owner /proc/*/mounts r,
+	/run/ r,
+	/run/gneis-installer/ w,
+	/run/systemd/private rw,
+	/run/udev/{,**} rw,
+	/sys/{,**} r,
+	/sys/devices/virtual/block/loop*/queue/discard_max_bytes w,
+	/sys/firmware/efi/efivars/Boot*-8be4df61-93ca-11d2-aa0d-00e098032b8c rw,
+	/tmp/{,**} rw,
+}
