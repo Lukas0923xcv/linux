@@ -1,0 +1,16 @@
+#!/bin/sh
+# Checks the signature of the list from the update server and that each downloaded
+# file is on it. The download does this too. But it talks to the server, and
+# whoever takes it over could leave any file here for root to install.
+set -eu
+export LC_ALL=C PATH=/usr/bin:/usr/sbin
+
+cd /var/lib/gneis-fetch
+gpgv --keyring=/usr/lib/systemd/import-pubring.pgp SHA256SUMS.gpg SHA256SUMS
+for file in *; do
+	case $file in SHA256SUMS | SHA256SUMS.gpg) continue ;; esac
+	if [ -h "$file" ] || [ ! -f "$file" ] || ! grep -qxF -e "$(sha256sum "$file")" SHA256SUMS; then
+		echo "A downloaded file is not on the signed list: $file" >&2
+		exit 1
+	fi
+done

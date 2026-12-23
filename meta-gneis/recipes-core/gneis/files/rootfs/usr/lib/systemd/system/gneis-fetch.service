@@ -1,0 +1,46 @@
+[Unit]
+Description=Download from the update server
+Documentation=man:systemd-sysupdate(8)
+After=network.target nss-lookup.target
+
+[Service]
+Type=oneshot
+# "gneis" writes what to download. SHA256SUMS on the server has to be signed with
+# the update key, and each file has to fit its line there. The list itself stays
+# here for gneis-verify.service.
+EnvironmentFile=/run/gneis/fetch/environment
+ExecStartPre=/usr/bin/find /var/lib/gneis-fetch -mindepth 1 -delete
+ExecStart=/usr/lib/systemd/systemd-sysupdate --definitions=/run/gneis/fetch --verify=yes update $VERSION
+ExecStart=/usr/lib/systemd/systemd-pull raw --direct --verify=signature ${URL}/SHA256SUMS /var/lib/gneis-fetch/SHA256SUMS
+ExecStart=/usr/lib/systemd/systemd-pull raw --direct --verify=no ${URL}/SHA256SUMS.gpg /var/lib/gneis-fetch/SHA256SUMS.gpg
+User=gneis-fetch
+StateDirectory=gneis-fetch
+StateDirectoryMode=0700
+TimeoutStartSec=2h
+# The size of a file is only known to be wrong when all of it is here.
+LimitFSIZE=1G
+
+AppArmorProfile=gneis-fetch
+CapabilityBoundingSet=
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+NoNewPrivileges=yes
+PrivateDevices=yes
+PrivateTmp=disconnected
+ProtectClock=yes
+ProtectControlGroups=yes
+ProtectHome=yes
+ProtectHostname=yes
+ProtectKernelLogs=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+ProtectProc=invisible
+ProtectSystem=strict
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+UMask=0077

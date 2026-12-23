@@ -1,0 +1,8 @@
+# Compares what was downloaded with the signed list.
+profile gneis-verify flags=(attach_disconnected) {
+	include <gneis-base>
+	/usr/bin/{busybox,gpgv} mrix,
+	/usr/lib/gneis/verify rix,
+	/usr/lib/systemd/import-pubring.pgp r,
+	/var/lib/gneis-fetch/{,*} r,
+}

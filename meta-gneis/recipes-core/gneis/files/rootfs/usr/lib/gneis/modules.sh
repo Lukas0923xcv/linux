@@ -25,9 +25,14 @@ modules_installed() { # prints the names, also of modules that are missing in th
 
 module_image() { echo "$IMAGES/$1_$VERSION_ID.raw"; }
 
+lock() { # until the end of the script. Two changes at once would mix their files.
+	exec 9>"$RUN/lock"
+	flock -n 9 || die "something else is changing the software of this system at the moment"
+}
+
 # Copies what a module says about itself to DIR/NAME, or prints what is wrong with
 # the image. The kernel checks the signature, and each block when it is read.
-module_check() { # IMAGE DIR [NAME]
+module_check() { # IMAGE DIR NAME VERSION, where NAME may be empty
 	local found version
 	if ! systemd-dissect --image-policy=root=signed --copy-from "$1" $INFO "$2"; then
 		echo "it is damaged or not signed with the key of this system"
@@ -41,8 +46,8 @@ module_check() { # IMAGE DIR [NAME]
 	version=$(cat "$2/$found/version")
 	if [ "$found" != "${3:-$found}" ]; then
 		echo "it is the module $found"
-	elif [ "$version" != "$VERSION_ID" ]; then
-		echo "it was made for version $version, this is $VERSION_ID"
+	elif [ "$version" != "$4" ]; then
+		echo "it was made for version $version, this is $4"
 	else
 		return 0
 	fi
@@ -57,7 +62,7 @@ modules_boot() { # run by gneis-modules.service, before systemd-sysext.service
 		image=$(module_image "$name")
 		if [ ! -f "$image" ]; then
 			problem "The module $name is missing for version $VERSION_ID. To get it: gneis module add $name"
-		elif reason=$(module_check "$image" "$dir/$name" "$name"); then
+		elif reason=$(module_check "$image" "$dir/$name" "$name" "$VERSION_ID"); then
 			ln -s "$image" "$LINKS/$name.raw"
 		else
 			problem "The module $name was not activated: $reason."
@@ -177,31 +182,33 @@ confirm() { # QUESTION ANSWER, where the answer comes from --yes
 	case $answer in [yY]*) ;; *) die "nothing was changed" ;; esac
 }
 
-modules_download() { # VERSION NAME...: gets images from the server, to $DOWNLOADS
-	local version=$1 url name
-	url=$(get UPDATE_URL)
-	[ -n "$url" ] || die "there is no server for modules, see UPDATE_URL with: gneis edit"
+download() { # VERSION|+VERSION PATTERN...: files from the server that its signed list has
+	local version=$1 minimum='' url pattern number=0
+	# With "+" it is the newest version that comes after this one.
+	case $version in +*) minimum=${version#+}.0 version= ;; esac
 	shift
+	url=$(get UPDATE_URL)
 	install -d -m 755 "$RUN/fetch"
-	rm -f "$RUN"/fetch/*.transfer
-	for name; do
-		cat <<-END | put "$RUN/fetch/$name.transfer" 644
+	rm -f "$RUN"/fetch/*
+	for pattern; do
+		number=$((number + 1))
+		cat <<-END | put "$RUN/fetch/$number.transfer" 644
+			[Transfer]
+			${minimum:+MinVersion=$minimum}
+
 			[Source]
 			Type=url-file
 			Path=${url%/}
-			MatchPattern=${name}_@v.raw
+			MatchPattern=$pattern
 
 			[Target]
 			Type=regular-file
 			Path=$DOWNLOADS
-			MatchPattern=${name}_@v.raw
+			MatchPattern=$pattern
 		END
 	done
-	echo "Downloading from $url ..."
-	if ! systemctl start "gneis-fetch@$version.service"; then
-		journalctl --unit="gneis-fetch@$version.service" --boot --lines=10 --output=cat --no-pager >&2
-		die "the download failed"
-	fi
+	printf 'URL=%s\nVERSION=%s\n' "${url%/}" "$version" | put "$RUN/fetch/environment" 644
+	systemctl start gneis-fetch.service && systemctl start gneis-verify.service
 }
 
 reload_modules() { # after a change to $LINKS
@@ -218,7 +225,7 @@ module_drop() { # NAME: takes the image away
 }
 
 module_add() {
-	local yes='' source='' name dir image reason
+	local yes='' source='' name dir image reason version failed
 	while [ $# -gt 0 ]; do
 		case $1 in
 			--yes) yes=y ;;
@@ -227,6 +234,9 @@ module_add() {
 		esac
 		shift
 	done
+	lock
+	version=$(waiting)
+	[ -z "$version" ] || die "version $version starts with the next restart. Add modules after that."
 	install -d -m 700 "$IMAGES"
 	image=$IMAGES/new
 	case $source in
@@ -239,7 +249,12 @@ module_add() {
 			name=$source
 			is_module_name "$name" || die "\"$name\" is not the name of a module"
 			[ ! -f "$(module_image "$name")" ] || die "$name is installed already"
-			modules_download "$VERSION_ID" "$name"
+			[ -n "$(get UPDATE_URL)" ] || die "there is no server for modules, see UPDATE_URL with: gneis edit"
+			echo "Downloading from $(get UPDATE_URL) ..."
+			if ! download "$VERSION_ID" "${name}_@v.raw" 2>/dev/null; then
+				show_log gneis-fetch.service gneis-verify.service
+				die "the download failed"
+			fi
 			source=$DOWNLOADS/${name}_$VERSION_ID.raw
 			;;
 	esac
@@ -250,25 +265,28 @@ module_add() {
 	dir=$(mktemp -d)
 	# shellcheck disable=SC2064 # the variables are gone when it runs
 	trap "rm -r '$dir'; rm -f '$image'" EXIT
-	reason=$(module_check "$image" "$dir" "$name") || die "$source was refused: $reason"
+	reason=$(module_check "$image" "$dir" "$name" "$VERSION_ID") || die "$source was refused: $reason"
 	name=$(ls "$dir")
 	[ ! -f "$(module_image "$name")" ] || die "$name is installed already"
 	systemd-dissect --image-policy=root=signed --mtree "$image" >/dev/null || die "$source was refused: it is damaged"
 
 	module_show "$dir/$name"
 	confirm "Install $name?" "$yes"
+	sync # a power cut must not leave the name of a module without its content
 	mv "$image" "$(module_image "$name")"
 	install -d -m 755 "$LINKS"
 	ln -sf "$(module_image "$name")" "$LINKS/$name.raw"
 	if ! { reload_modules && [ -d "$INFO/$name" ] && systemctl start "gneis-module@$name.service"; }; then
-		journalctl --unit="gneis-module@$name.service" --boot --lines=10 --output=cat --no-pager >&2
+		show_log "gneis-module@$name.service"
 		systemctl stop "gneis-module@$name.service" || :
 		module_drop "$name"
 		die "$name did not start and was removed again"
 	fi
-	# Starts what the owner had configured for this module before.
-	systemctl start --no-block multi-user.target
-	echo "$name is installed."
+	# Also starts what the owner had configured for this module before.
+	echo "$name is installed. Starting its services ..."
+	systemctl start multi-user.target
+	failed=$(failed_units | tr '\n' ' ')
+	[ -z "$failed" ] || echo "This does not work, see \"journalctl --unit=NAME\": $failed"
 }
 
 module_remove() {
@@ -291,6 +309,7 @@ module_remove() {
 	fi
 	[ -z "$data" ] || printf 'This deletes all data of %s in:\n%s\n' "$name" "$data"
 	confirm "Remove $name?" "$yes"
+	lock
 
 	if [ -d "$INFO/$name" ]; then
 		systemctl stop "gneis-module@$name.service"
