@@ -3,9 +3,11 @@ import http.client
 import os
 import re
 import socket
+import struct
 import time
 
 from bench import scenario
+from security_key import SecurityKey
 from vm import SLOW, TestError, sh
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -86,6 +88,38 @@ def refused_login(vm, password):
     vm.console.expect(r'Login incorrect', 20 * SLOW)
 
 
+def ipv6_groups(vm):
+    """Asks the VM like a switch which IPv6 multicast groups it listens to, and returns its
+    answer, or nothing. In raw frames, so this machine needs no IPv6 itself."""
+    sender, everybody = (socket.inet_pton(socket.AF_INET6, address) for address in ('fe80::1', 'ff02::1'))
+    query = struct.pack('!BBHHH16sBBH', 130, 0, 0, 1000, 0, bytes(16), 2, 125, 0)
+    total = sum(struct.unpack('!34H', sender + everybody + struct.pack('!II', len(query), 58) + query))
+    query = query[:2] + struct.pack('!H', 0xffff - (total % 0xffff)) + query[4:]
+    router_alert = bytes.fromhex('3a00050200000100')
+    frame = (bytes.fromhex('33330000000102000000000186dd') + struct.pack('!IHBB', 6 << 28, 8 + len(query), 0, 1) +
+             sender + everybody + router_alert + query)
+    answer = bytes.fromhex('333300000016' + vm.mac.replace(':', ''))
+    with socket.socket(socket.AF_PACKET, socket.SOCK_RAW, socket.htons(0x86dd)) as wire:
+        wire.bind((vm.tap, 0x86dd))
+
+        def listen(seconds):
+            end = time.monotonic() + seconds
+            while (left := end - time.monotonic()) > 0:
+                wire.settimeout(left)
+                try:
+                    got = wire.recv(2048)
+                except TimeoutError:
+                    break
+                if got[:12] == answer:
+                    return got
+            return b''
+
+        while listen(3):  # what it says by itself, after an address has changed
+            pass
+        wire.send(frame)
+        return listen(5 * SLOW)
+
+
 @scenario(start=False)
 def nothing_supplied(t):
     """Without any settings the system gets an address, stays locked and has no open port."""
@@ -116,6 +150,9 @@ def nothing_supplied(t):
         t.skip('no TCP port is open, IPv6', 'the test machine has no IPv6')
     with t.check('no UDP port answers'):
         assert vm.scan(udp=True) == [], 'open ports found'
+    with t.check('it answers a switch that asks for its IPv6 groups'):
+        # The one for its own address. Without an answer nobody would find it there any more.
+        assert socket.inet_pton(socket.AF_INET6, f'ff02::1:ff67:6e{vm.index:02x}') in ipv6_groups(vm)
 
 
 STATIC = '''HOSTNAME=web1
@@ -190,6 +227,7 @@ def console(t):
     enable = f"gneis ssh enable --key '{t.run.public_key()}' --from {vm.subnet}"
     with t.check('SSH refuses to start without a key and a subnet'):
         assert 'SSH stays off' in vm.run('gneis ssh enable && echo started', check=False)
+        assert 'SSH is off.' in vm.run('gneis ssh status')
         assert not reachable(vm, 22)
     with t.check('SSH refuses RSA and ECDSA keys in the settings'):
         for kind in ('rsa', 'ecdsa'):
@@ -198,7 +236,7 @@ def console(t):
         assert not reachable(vm, 22)
     with t.check('"gneis ssh enable" turns SSH on', needed=True):
         text = vm.run(enable, 60)
-        assert 'SSH is on for root' in text, text
+        assert 'SSH is on for root' in text and vm.run('gneis ssh status') in text, text
         wait_for_port(vm, 22, 10)
     with t.check('only port 22 is open'):
         assert vm.scan() == [22]
@@ -213,6 +251,16 @@ def console(t):
         code, text = vm.ssh(t.run.key(), 'echo inside', options=['PubkeyAuthentication=no',
                             'PreferredAuthentications=password,keyboard-interactive,hostbased,gssapi-with-mic'])
         assert code == 255 and 'Permission denied (publickey)' in text, text
+    with t.check('login with a security key (ed25519-sk), but not without a touch'):
+        key = SecurityKey(vm.dir)
+        vm.run(f"gneis ssh enable --key '{key.public_key}'", 60)
+        agent = [f'IdentityAgent={key.agent}']
+        code, text = vm.ssh(key.file, 'hostname', options=agent)
+        assert (code, text.split('\n')[-2]) == (0, 'web1'), text
+        key.touched = False
+        code, text = vm.ssh(key.file, 'echo inside', options=agent)
+        assert code == 255 and 'Permission denied (publickey)' in text, text
+        vm.run(enable, 60)
     with t.check('forwarding is refused'):
         code, text = vm.ssh(t.run.key(), '', options=[('-W', '127.0.0.53:53')])
         assert code and 'administratively prohibited' in text, text
@@ -223,6 +271,7 @@ def console(t):
         assert not reachable(vm, 22, vm.foreign)
     with t.check('"gneis ssh disable" closes it again'):
         vm.run('gneis ssh disable', 60)
+        assert 'SSH is off.' in vm.run('gneis ssh status')
         assert not reachable(vm, 22)
         assert vm.scan() == []
     with t.check('settings survive "gneis apply"'):
@@ -233,6 +282,27 @@ def console(t):
     time.sleep(5 * SLOW)
     memory = dict(re.findall(r'(\w+):\s+(\d+) kB', vm.run('cat /proc/meminfo')))
     t.measure('RAM in use when idle', round((int(memory['MemTotal']) - int(memory['MemAvailable'])) / 1024), 'MB')
+    with t.check('"gneis edit" refuses a wrong value and applies a right one'):
+        vm.console.send('gneis edit; echo "result $?"\n')
+        vm.console.expect('HOSTNAME=web1', 20 * SLOW)
+        vm.console.send(':%s/web1/not_valid/\r:wq\r')
+        vm.console.expect(r'HOSTNAME is not a valid host name\s+Nothing was changed\. Edit again\? \[Y/n\] $', 20 * SLOW)
+        vm.console.send('\n')
+        vm.console.expect('HOSTNAME=not_valid', 20 * SLOW)
+        vm.console.send(':%s/not_valid/web2/\r:wq\r')
+        assert vm.console.expect(r'result (\d+)', 60 * SLOW).group(1) == '0'
+        assert vm.run('hostname').strip() == 'web2'
+    with t.check('"gneis password" sets another password'):
+        password = r"it's\c $HOME `id`"  # nothing in it may be special for a shell
+        vm.console.send('gneis password; echo "result $?"\n')
+        for prompt in (r'New console password: $', r'Again: $'):
+            vm.console.expect(prompt, 10 * SLOW)
+            vm.console.send(password + '\n')
+        assert vm.console.expect(r'result (\d+)', 20 * SLOW).group(1) == '0'
+        vm.console.send('exit\n')
+        for other in ('', t.run.password):
+            refused_login(vm, other)
+        vm.login(password)
     with t.check('the power button shuts it down'):
         vm.qmp('system_powerdown')
         vm.wait_stopped(60)
