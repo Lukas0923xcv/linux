@@ -11,7 +11,7 @@ Last change: 24.12.2026
 | 5 Updates and rollback | finished | `684b4fc` |
 | 6 Remaining modules | finished | `990f277` |
 | 7 `metal` profile and installer | finished | `a5b1982` |
-| 8 Full test run and docs | finished | |
+| 8 Full test run and docs | finished | `ae1f6c2` |
 
 The tags `stage-1` and so on are missing on GitHub, because the environment of
 these builds may push branches only. They belong on the commits in the table.
