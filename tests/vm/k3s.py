@@ -1,7 +1,10 @@
 """The module k3s: a cluster on one machine, what its pods may do and how traffic reaches them."""
+import base64
+import http.client
 import json
 import os
 import re
+import ssl
 import subprocess
 import tarfile
 import time
@@ -123,6 +126,26 @@ def publish_images(archive, registry):
                 manifest(name, entry['digest'])
 
 
+def access(directory, text):
+    """What kubectl on another machine takes from k3s.yaml, for Python."""
+    files = {}
+    for name in ('certificate-authority', 'client-certificate', 'client-key'):
+        files[name] = os.path.join(directory, name)
+        with open(files[name], 'wb') as f:
+            f.write(base64.b64decode(re.search(rf'^ *{name}-data: (\S+)$', text, re.M).group(1)))
+    context = ssl.create_default_context(cafile=files['certificate-authority'])
+    context.load_cert_chain(files['client-certificate'], files['client-key'])
+    return context
+
+
+def nodes(vm, context):
+    """The names of the nodes, asked from outside at the address of the machine."""
+    connection = http.client.HTTPSConnection(vm.address, 6443, context=context, timeout=10 * SLOW)
+    connection.request('GET', '/api/v1/nodes')
+    answer = connection.getresponse()
+    return answer.status, [item['metadata']['name'] for item in json.load(answer).get('items', [])]
+
+
 @scenario(start=False, settings=MODULES, memory=2048)
 def k3s(t):
     """k3s: ready, a pod that others can reach, names, policies and storage, restarted and removed."""
@@ -187,8 +210,22 @@ def k3s(t):
         assert not reachable(vm, 30080)
         run(f'gneis port open 30080/tcp --from {vm.subnet}')
         assert page(vm, 30080) == 'first' and not reachable(vm, 30080, vm.foreign)
-    with t.check('the API answers nobody outside'):
+    with t.check('the API answers nobody outside until the admin opens it, and then only with the file k3s.yaml'):
         assert not reachable(vm, 6443) and not reachable(vm, 10250)
+        run(f'gneis port open 6443/tcp --from {vm.host}/32')
+        context = access(vm.dir, run('cat /etc/rancher/k3s/k3s.yaml'))
+        assert nodes(vm, context) == (200, ['web1'])
+        assert nodes(vm, ssl.create_default_context(cafile=os.path.join(vm.dir, 'certificate-authority')))[0] == 401
+        assert not reachable(vm, 6443, vm.foreign)
+    with t.check('a namespace with the label "baseline" allows root, and still no rights over the system'):
+        run('kubectl create namespace old', 60)
+        run('kubectl label namespace old pod-security.kubernetes.io/enforce=baseline', 60)
+        run(f'kubectl run root --namespace old --image={IMAGE}', 60)
+        run(f'kubectl wait --namespace old --for=condition=Ready pod/root --timeout={60 * SLOW}s', 90)
+        assert run('kubectl exec --namespace old root -- /bin/busybox id -u', 60).strip() == '0'
+        text = run(f'kubectl run bad --namespace old --image={IMAGE} --privileged 2>&1 && echo it was accepted || :', 60)
+        assert 'violates PodSecurity "baseline' in text and 'it was accepted' not in text, text
+        run('kubectl delete namespace old', 120)
     with t.check('pods find each other by name'):
         assert re.search(r'^Address:\s+10\.43\.', inside('nslookup web.demo.svc.cluster.local'), re.M)
         until(lambda: inside('wget -T 5 -q -O - http://web.demo.svc.cluster.local/'), 'first')
