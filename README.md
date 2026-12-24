@@ -7,16 +7,15 @@ a firewall, SSH that is off until you turn it on, and no package manager.
 Secure Boot with your own keys, a verified root file system and an encrypted disk
 are part of every machine.
 
-This is work in progress. `STATUS.md` says what is finished and tested,
-`DECISIONS.md` why things are the way they are, `SECURITY.md` what it protects
-against and what not, `PACKAGES.md` what is in the image, and `PROMPT.md` what was
-asked for.
+`STATUS.md` says what was tested and what was not, `DECISIONS.md` why things are the
+way they are, `SECURITY.md` what it protects against and what not, `PACKAGES.md` what is
+in the images, and `PROMPT.md` what was asked for.
 
 ## Build
 
 You need a Linux PC with x86-64, `git`, `make` and Docker or Podman. The compiler
-and everything else runs in containers with fixed versions. The first build takes
-a few hours and needs about 30 GB in `build/`.
+and everything else runs in containers with fixed versions. The first build takes about
+12 hours of processor time, which all cores share, and about 35 GB in `build/`.
 
 ```bash
 make keys
@@ -36,8 +35,8 @@ The result is in `build/images`: `gneis-vm-0.1.0.qcow2` for a virtual machine, t
 as a raw image, and `gneis-installer-0.1.0.raw` for the USB stick that installs Gneis on
 a physical machine. `GNEIS_WORK` sets another place than `build/`.
 
-`make test` boots the image in QEMU and tests it from the outside. With access to
-`/dev/kvm` that takes a few minutes.
+`make test` boots the images in QEMU and tests them from the outside. Without access to
+`/dev/kvm`, QEMU emulates the processor, and that takes about an hour and a half on 4 cores.
 
 ## Run it on Proxmox VE
 
@@ -514,7 +513,8 @@ version by itself. Then move your data:
 2. `systemctl stop postgresql` and `mv /var/lib/postgresql/17 /var/lib/postgresql-17`,
    with the number of the old version
 3. `gneis update retry` and `systemctl reboot`
-4. `psql -U postgres -f /var/lib/all.sql`
+4. `psql -U postgres -f /var/lib/all.sql`. It says that the role `postgres` already
+   exists, and that is harmless.
 
 Delete `/var/lib/postgresql-17` and `/var/lib/all.sql` when everything is there.
 
@@ -614,7 +614,7 @@ run, so it works.
    | `kernel-modules` | Kernel modules, one per line. `recipes-kernel/linux/files/gneis-modules.cfg` has to build them |
    | `tmpfiles.conf` | Directories in `/var`. A `$` after the type marks what `remove` deletes. Every line below such a directory needs one too |
 
-   Only `about` has to be there.
+   Only `about` has to be there. Remove the others if your module does not need them.
 4. Put the units into `files/rootfs/usr/lib/systemd/system`, each with a sandbox, and
    the AppArmor profiles into `files/apparmor`. `WantedBy=` works as usual.
 5. Add `NAME` to `GNEIS_MODULES` in `meta-gneis/conf/distro/gneis.conf`, and a table
@@ -673,9 +673,9 @@ make release
 ```
 
 This moves every pinned version to the newest release of its branch: Yocto, the kernel,
-firmware and microcode, systemd, AppArmor, curl, Go and the programs of the modules. Then it
-raises the version, builds, runs Yocto's CVE check and all tests, and puts the result into
-`build/release`. `VERSION=0.2.0` sets the version.
+firmware and microcode, systemd, OpenSSL, AppArmor, curl, Go and the programs of the modules.
+Then it raises the version, builds, runs Yocto's CVE check and all tests, and puts the result
+into `build/release`. `VERSION=0.2.0` sets the version.
 
 The databases for the CVE check take another 10 GB in `build/`. Each release downloads
 them again, 0.9 GB in two files whose names start with `gitshallow_` and have `cvelistV5`
@@ -702,6 +702,9 @@ to the update server:
 ```bash
 rsync -rt build/release/server/ www.example.net:/srv/gneis/
 ```
+
+Each version takes about 250 MB in `server/`. A machine adds modules only in the version that
+it runs. When no machine runs an old version any more, you can delete its files in both places.
 
 Builds are reproducible: the same commit with the same keys gives the same images. To
 see it, build a second time with `GNEIS_WORK` set to an empty directory and compare
@@ -731,7 +734,8 @@ releases, and you need the console and the recovery key of each machine once.
    machine runs again.
 
    On a physical machine, delete the Secure Boot keys in the firmware. Then hold the space
-   bar while it starts, and choose `Enroll Secure Boot keys: auto` in the menu.
+   bar while it starts, choose `Enroll Secure Boot keys: auto` in the menu, and press
+   nothing for the next 15 seconds.
 
    The TPM gives the key of the disk only to a machine with the firmware keys from
    before, so the console asks for the recovery key. After that:
