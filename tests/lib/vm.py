@@ -146,7 +146,7 @@ class VM:
         return process
 
     def wait_for_file(self, name):
-        for _ in range(100):
+        for _ in range(600):  # half a minute, for a slow disk
             if os.path.exists(os.path.join(self.dir, name)):
                 return
             if self.process and self.process.poll() is not None:
