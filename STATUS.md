@@ -16,6 +16,11 @@ Last change: 24.12.2026
 The tags `stage-1` and so on are missing on GitHub, because the environment of
 these builds may push branches only. They belong on the commits in the table.
 
+Two corrections came after stage 8: a downloaded file with a line break in its name could
+pass the check against the signed list (`deed056`), and the order of the files on the boot
+partition depended on the machine that made the image (`1928537`). The results below are
+from the tree with both.
+
 ## Test results
 
 One run of `make release`, with the newest pins, built the images and ran all tests on them.
@@ -25,7 +30,7 @@ Only `make parse` ran after it:
 |---|---|---|
 | Every package, program, service and kernel option of the images and modules passes `check-image` | pass | 24.12.2026 |
 | Yocto's CVE check of all images and modules with the databases of 23.12.2026: the only open hole with a score of 9.0 or more is in `cve-exceptions` | pass | 24.12.2026 |
-| `make test`: all 25 scenarios, 316 checks pass, 1 skipped | pass | 24.12.2026 |
+| `make test`: all 25 scenarios, 317 checks pass, 1 skipped | pass | 24.12.2026 |
 | `make lint` | pass | 24.12.2026 |
 | `make test-host`: secret scan, force push, 254 cases for the settings parser, 28 for updates, CVE report | pass | 24.12.2026 |
 | `make parse`: no recipe of the layers fails | pass | 24.12.2026 |
@@ -40,8 +45,8 @@ Tried by hand, because it takes more than one build:
 | New signing keys, the way `README.md` describes it: a VM takes both releases, and one that was forgotten stays on the version before | pass | 23.12.2026 |
 | A new module, made with the guide in `README.md` | pass | 23.12.2026 |
 | A module file with one changed byte, tried for each of its blocks: the system refuses every one | pass | 23.12.2026 |
-| The same input assembled again gives the same images and modules, bit for bit | pass | 24.12.2026 |
-| Everything compiled again in another directory: the three kernels, the boot loader and 2226 of the 2267 packages are the same. The module `k3s` and the images are not compared yet | pass so far | 24.12.2026 |
+| Everything compiled a second time in another directory: the image of the VM, the image of the USB stick and all 14 files for the update server are the same, bit for bit | pass | 24.12.2026 |
+| Two releases, one after the other: a VM with two modules goes from 0.1.0 to 0.1.1, gets the modules that fit, and goes back | pass | 24.12.2026 |
 | Podman without root in the place of Docker: `make keys` and the scenario `console` | pass | 23.12.2026 |
 
 ## Measured sizes of the `vm` image
@@ -52,7 +57,7 @@ Tried by hand, because it takes more than one build:
 | Disk image, qcow2 | 21.3 MB | 21.4 MB | 21.6 MB | 22.6 MB | 22.6 MB | 22.6 MB | |
 | Root file system, compressed | 13.9 MB | 14.8 MB | 15.0 MB | 16.0 MB | 16.1 MB | 16.1 MB | |
 | Boot image (kernel) | 6.1 MB | 6.1 MB | 6.1 MB | 6.1 MB | 6.1 MB | 6.1 MB | |
-| RAM in use when idle | 53 MB | 51 MB | 53 MB | 54 MB | 54 MB | 55 MB | under 100 MB |
+| RAM in use when idle | 53 MB | 51 MB | 53 MB | 54 MB | 54 MB | 54 MB | under 100 MB |
 
 One MB is 1024 × 1024 bytes. At the first start the system adds a second pair of root
 partitions (49 MB) for updates, and `/var` takes the rest of the disk.
@@ -60,15 +65,15 @@ partitions (49 MB) for updates, and `/var` takes the rest of the disk.
 The RAM is that of a VM with 512 MB. With 1 GB it is 59 MB. Before stage 8 it was 119 MB
 there, because the kernel kept memory free for huge pages of 2 MB, which are off now.
 
-| Module | Size of the file | More RAM in use |
+| Module | Size of the file | More RAM in use, measured in two runs |
 |---|---|---|
-| `docker` | 52.7 MB | 58 MB without a container |
-| `k3s` | 91.4 MB | 374 MB with its own pods |
+| `docker` | 52.7 MB | 58 and 64 MB without a container |
+| `k3s` | 91.4 MB | 374 and 418 MB with its own pods |
 | `nginx` | 1.7 MB | 7 MB |
-| `podman` | 24.4 MB | 16 MB without a container |
-| `postgresql` | 8.3 MB | 45 MB |
-| `unbound` | 1.6 MB | 5 MB |
-| `wireguard` | 1.4 MB | 2 MB |
+| `podman` | 24.4 MB | 16 and 5 MB without a container |
+| `postgresql` | 8.3 MB | 45 and 41 MB |
+| `unbound` | 1.6 MB | 5 and 6 MB |
+| `wireguard` | 1.4 MB | 2 and 6 MB |
 | `example`, only for the tests | 1.1 MB | |
 
 ## Measured sizes for physical machines
@@ -78,7 +83,7 @@ there, because the kernel kept memory free for huge pages of 2 MB, which are off
 | Image of the USB stick, raw | 96.5 MB |
 | Root file system, compressed | 19.1 MB |
 | Boot image (kernel and microcode) | 19.9 MB |
-| RAM in use when idle, with 1 GB | 64 MB |
+| RAM in use when idle, with 1 GB | 63 MB |
 
 ## Open vulnerabilities
 
