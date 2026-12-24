@@ -77,6 +77,11 @@ def write(content, *path):
     return file
 
 
+def everything_in(directory):
+    """Everything below a directory, sorted, and each directory before what is in it."""
+    return sorted(glob.glob(os.path.join(glob.escape(directory), '**', '*'), recursive=True))
+
+
 def copy_tar(source, target, change, wanted=None, files=None, date=0):
     """Copies a tar file. change() gets the path and the content of each file and returns
     the new content. "wanted" are the paths to copy, by default all. "files" has more files
@@ -257,12 +262,16 @@ class Assembler:
 
     def fat(self, directory, file, size, label, *options):
         """A file system with everything in a directory."""
-        for parent, _, files in os.walk(directory, topdown=False):
-            for entry in (*files, '.'):
-                os.utime(os.path.join(parent, entry), (self.date, self.date))
         run('mkfs.vfat', '-C', '-S', '512', *options, '--invariant', '-n', label,
             '-i', make_uuid(self.version, os.path.relpath(file, self.work))[:8], file, str(size // 1024))
-        run('mcopy', '-i', file, '-s', '-m', *(os.path.join(directory, entry) for entry in sorted(os.listdir(directory))), '::')
+        # Name by name, because "mcopy -s" takes them in the order in which the file system of
+        # this machine lists them. SOURCE_DATE_EPOCH is the date of everything here.
+        for path in everything_in(directory):
+            target = '::/' + os.path.relpath(path, directory)
+            if os.path.isdir(path):
+                run('mmd', '-i', file, target)
+            else:
+                run('mcopy', '-i', file, path, target)
         return file
 
     def verity(self, root, label):
@@ -347,9 +356,8 @@ class Assembler:
         files = {place + 'root.raw': read(system.root), place + 'verity.raw': read(system.tree),
                  # bootctl takes the boot loader from here.
                  'usr/lib/systemd/boot/efi/systemd-bootx64.efi': self.boot_files['systemd-bootx64.efi']}
-        for directory, _, names in os.walk(system.esp):
-            for name in names:
-                path = os.path.join(directory, name)
+        for path in everything_in(system.esp):
+            if os.path.isfile(path):
                 files[place + 'esp/' + os.path.relpath(path, system.esp)] = read(path)
         esp = {'Type': 'esp', 'Label': 'esp', 'Format': 'vfat',
                'SizeMinBytes': METAL_ESP_SIZE, 'SizeMaxBytes': METAL_ESP_SIZE}
