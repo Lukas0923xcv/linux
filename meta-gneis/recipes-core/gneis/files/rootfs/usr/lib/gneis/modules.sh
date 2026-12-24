@@ -268,7 +268,11 @@ module_add() {
 	reason=$(module_check "$image" "$dir" "$name" "$VERSION_ID") || die "$source was refused: $reason"
 	name=$(ls "$dir")
 	[ ! -f "$(module_image "$name")" ] || die "$name is installed already"
-	systemd-dissect --image-policy=root=signed --mtree "$image" >/dev/null || die "$source was refused: it is damaged"
+	# This reads every file. When the kernel refuses to hand one out, that is only a warning.
+	if ! reason=$(SYSTEMD_LOG_LEVEL=warning systemd-dissect --image-policy=root=signed --mtree "$image" 2>&1 >/dev/null) ||
+		[ -n "$reason" ]; then
+		die "$source was refused: it is damaged"
+	fi
 
 	module_show "$dir/$name"
 	confirm "Install $name?" "$yes"

@@ -265,8 +265,6 @@ def modules(t):
     for title, content, reason in (
             ('without a signature', unsigned, bad),
             ('signed with another key', with_foreign_signature(image, vm.dir), bad),
-            ('with one changed byte in its file system', flipped(image, data[0] + 1024 + 16), bad),
-            ('with one changed byte in its files', flipped(image, data[0] + data[1] // 2), f'{bad}|it is damaged'),
             ('with one changed byte in its hash tree', flipped(image, tree[0] + 4096 + 16), bad),
             ('with one changed byte in its signature', flipped(image, signature[0] + 200), bad),
             ('that was cut off', image[:len(image) // 2], bad),
@@ -274,6 +272,10 @@ def modules(t):
         with t.check(f'a module {title} is refused'):
             upload(t, content, '/var/tmp/module.raw')
             refused('gneis module add --yes /var/tmp/module.raw', reason)
+    with t.check('a module with one changed byte is refused, in whichever block of its files it is'):
+        for offset in range(data[0] + 1040, data[0] + data[1], 4096):
+            upload(t, flipped(image, offset), '/var/tmp/module.raw')
+            refused('gneis module add --yes /var/tmp/module.raw', 'it is damaged')
     run('rm /var/tmp/module.raw')
     with t.check('a folder cannot be added as an extension'):
         for path in ('/var/lib/extensions', '/etc/extensions'):
