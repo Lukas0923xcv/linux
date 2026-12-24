@@ -39,6 +39,11 @@ IMAGE_LOCALES_ARCHIVE = "0"
 IMAGE_FSTYPES = "tar"
 do_build[depends] += "systemd-boot:do_deploy"
 
+# The names of the files leave out the time of the build. With it, the CVE check of a release
+# does not find the SBOM that an earlier build of the same image made.
+IMAGE_NAME = "${IMAGE_BASENAME}${IMAGE_MACHINE_SUFFIX}${IMAGE_NAME_SUFFIX}"
+IMAGE_LINK_NAME = ""
+
 # Fails the build if a package has something left to do at the first boot.
 IMAGE_FEATURES = "read-only-rootfs"
 # What the feature does besides that is for images with a writable copy of /etc.

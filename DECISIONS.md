@@ -510,6 +510,10 @@ The databases are always the newest ones, not a pinned state. For the kernel, th
 lists the files that it was built from, so a hole in a driver that is not there does not
 count. Yocto normally takes this list from debug information, which Gneis does not build.
 
+The files of an image have no time in their names, which Yocto would put there. The check
+looks for the SBOM under the time of its own build. After a `make build` of the same images,
+`make release` stopped there with "No such file or directory".
+
 ### Point releases only
 
 `scripts/update-pins` stays on the same long-term branches: Yocto 6.0, Linux 6.18, systemd
