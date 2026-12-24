@@ -337,6 +337,14 @@ def modules(t):
         assert not re.search(r'^example', run('gneis module list'), re.M)
         run('gneis module add --yes example', 120)
         assert run('cat /var/lib/example/greeting').strip() == 'Greetings from'
+    with t.check('"gneis module show" says what it changes'):
+        text = run('gneis module show example')
+        assert 'a web server that greets' in text and 'arp_ignore = 2 (without the module: 1)' in text, text
+    with t.check('"gneis module remove --keep-data" keeps its data', needed=True):
+        text = run('gneis module remove --yes --keep-data example', 60)
+        assert 'deletes' not in text and run('cat /var/lib/example/greeting').strip() == 'Greetings from', text
+        run('gneis module add --yes example', 120)
+        assert run('cat /var/lib/example/greeting').strip() == 'Greetings from'
     run('gneis module remove --yes example', 60)
     check_removed(t, run, before)
 
