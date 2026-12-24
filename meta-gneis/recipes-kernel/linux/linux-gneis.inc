@@ -7,8 +7,8 @@ include recipes-kernel/linux/cve-exclusion.inc
 
 # linux-yocto follows the stable releases weeks to months later, so security
 # fixes would arrive late. "make release" moves this pin to the latest release.
-LINUX_VERSION = "6.18.70"
-SRCREV_machine = "faea3d7bf80f735e5d82e7aff9702cf9001fdb07"
+LINUX_VERSION = "6.18.71"
+SRCREV_machine = "68322516d3972657bbf338e17fd1dcad276aa2ad"
 KBRANCH = "linux-6.18.y"
 PV = "${LINUX_VERSION}"
 
