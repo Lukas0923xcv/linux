@@ -6,7 +6,7 @@ import time
 from base import HEADLESS, check_confinement, over_ssh, reachable, serve, wait_for_port
 from bench import scenario
 from disk import expect_no_start
-from modules import certificates, offer, start_server, write
+from modules import certificates, offer, start_server, used_memory, write
 from updates import GOOD
 from vm import SLOW, NvmeMachine, PhysicalMachine, TestError, sh
 
@@ -107,7 +107,9 @@ def installer(t):
         vm.restart(120)
         wait_for_port(vm, 22, 90)
         assert run('hostname').strip() == 'web1'
-    t.measure('RAM in use on a physical machine', used(run), 'MB')
+    run('systemctl is-system-running --wait', 180)
+    time.sleep(5 * SLOW)
+    t.measure('RAM in use when idle on a physical machine with 1 GB', used_memory(run), 'MB')
 
     run('mkdir -p /etc/gneis/certificates')
     with open(os.path.join(vm.dir, 'authority.crt'), encoding='ascii') as f:
@@ -128,11 +130,6 @@ def installer(t):
         assert run("grep -c '^wireguard ' /proc/modules").strip() == '1'
     check_system(t, run)
     vm.console.send('\n')
-
-
-def used(run):
-    total, available = map(int, run("awk '/MemTotal|MemAvailable/ { print $2 }' /proc/meminfo").split())
-    return round((total - available) / 1024)
 
 
 @scenario(machine=NvmeMachine, start=False, settings=SETTINGS, memory=1024)

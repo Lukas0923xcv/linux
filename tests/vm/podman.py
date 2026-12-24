@@ -10,7 +10,7 @@ import time
 
 from base import HEADLESS, check_confinement, over_ssh, page, reachable, serve, wait_for_port
 from bench import scenario
-from modules import certificates, check_removed, offer, snapshot, start_server
+from modules import certificates, check_removed, offer, snapshot, start_server, used_memory
 from vm import SLOW
 
 IMAGE = 'registry.gneis.test/web:1'
@@ -94,7 +94,7 @@ def podman(t):
         run(f"cat >/etc/gneis/certificates/test.crt <<'END'\n{f.read()}END")
     run('gneis apply', 60)
     run('systemctl is-system-running --wait || :', 60)
-    before = snapshot(run)
+    before, memory = snapshot(run), used_memory(run)
 
     with t.check('"gneis module add podman" names the weaker settings and installs it', needed=True):
         text = run('gneis module add --yes podman', 300)
@@ -102,8 +102,7 @@ def podman(t):
                                  ('user.max_user_namespaces', 1024, 0)):
             assert f'{key} = {value} (without the module: {base})' in text, text
         assert re.search(r'^podman +active ', run('gneis module list'), re.M)
-        t.measure('RAM in use with podman installed and no container', round(int(run(
-            "awk '/MemTotal|MemAvailable/ { print $2 }' /proc/meminfo | { read -r a; read -r b; echo $((a - b)); }")) / 1024), 'MB')
+        t.measure('more RAM in use with podman and no container', used_memory(run) - memory, 'MB')
     with t.check('an image cannot be downloaded until the port is open'):
         assert 'no download' in run(f'timeout {10 * SLOW} podman pull {IMAGE} 2>&1 || echo no download', 20 * SLOW)
     run(f'gneis port open 443/tcp --to {vm.host}/32')
