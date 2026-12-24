@@ -218,6 +218,19 @@ def without_tpm(t):
             answer(vm, r'passphrase for disk[^\n]*: $', word, 90)
         vm.login(t.run.password, 90)
         assert vm.run('cat /var/lib/marker').strip() == 'here'
+    with t.check('"gneis disk passphrase" replaces it', needed=True):
+        old, passphrase = passphrase, 'five more words and a 9'
+        vm.console.send('gneis disk passphrase; echo "result $?"\n')
+        answer(vm, r'New passphrase of the disk: $', passphrase)
+        answer(vm, r'Again: $', passphrase)
+        answer(vm, r'current passphrase[^\n]*no echo\) $', old)
+        assert vm.console.expect(r'result (\d+)', 60 * SLOW).group(1) == '0'
+        vm.console.send('systemctl reboot\n')
+        vm.restart()
+        for word in (old, passphrase):
+            answer(vm, r'passphrase for disk[^\n]*: $', word, 90)
+        vm.login(t.run.password, 90)
+        assert vm.run('cat /var/lib/marker').strip() == 'here'
     vm.console.send('systemctl poweroff\n')
     vm.wait_stopped()
 
