@@ -4,9 +4,16 @@ set -euo pipefail
 
 root=$(cd "$(dirname "$0")/../.." && pwd)
 tmp=$(mktemp -d)
-mkdir "$tmp/scripts" "$tmp/in" "$tmp/empty"
+mkdir "$tmp/scripts" "$tmp/in" "$tmp/kernels" "$tmp/empty"
 cp "$root/scripts/check-cves" "$tmp/scripts/"
 fail=0
+
+kernel() { # IMAGE RECIPE
+    cat >"$tmp/kernels/$1-gneis-x86-64.rootfs.sbom-cve-check.yocto.json" <<END
+{"version": "1", "package": [{"name": "$2", "version": "6.18.1", "issue": [
+  {"id": "CVE-2026-0002", "status": "Unpatched", "summary": "Made up.", "scorev3": "9.8"}]}]}
+END
+}
 
 report() { # IMAGE STATUS SCORE4 SCORE3 SCORE2
     cat >"$tmp/in/$1-gneis-x86-64.rootfs.sbom-cve-check.yocto.json" <<END
@@ -50,5 +57,9 @@ echo 'CVE-2026-0001 openssl  Only in a part that is not built.' >"$tmp/cve-excep
 expect 0 "Exception: Only in a part that is not built." "a written exception lets it through"
 echo 'CVE-2026-0001 openssl' >"$tmp/cve-exceptions"
 expect 1 "a CVE, a recipe and a reason" "an exception needs a reason"
+kernel gneis-image-vm linux-gneis
+kernel gneis-image-metal linux-gneis-metal
+echo 'CVE-2026-0002 linux-gneis  Only in a driver that is not built.' >"$tmp/cve-exceptions"
+expect 0 "linux-gneis 6.18.1  in gneis-image-metal, gneis-image-vm" "one exception is enough for all kernels" kernels
 
 exit "$fail"

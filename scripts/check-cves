@@ -48,11 +48,13 @@ def read_reports(directory):
             packages = json.load(f)['package']
         images[image] = len(packages)
         for package in packages:
+            # The kernels of all images come from the same source.
+            recipe = re.sub('^linux-gneis-.*', 'linux-gneis', package['name'])
             for issue in package['issue']:
                 if issue['status'] in ('Patched', 'Ignored'):
                     continue
-                entry = found.setdefault((issue['id'], package['name']), {
-                    'id': issue['id'], 'recipe': package['name'], 'version': package['version'],
+                entry = found.setdefault((issue['id'], recipe), {
+                    'id': issue['id'], 'recipe': recipe, 'version': package['version'],
                     'score': score(issue), 'vector': issue.get('vectorString'), 'images': [],
                     'summary': ' '.join(issue['summary'].split())})
                 entry['images'].append(image)
