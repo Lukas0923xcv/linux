@@ -89,7 +89,8 @@ def refused_login(vm, password):
     vm.console.send('root\n')
     vm.console.expect(r'Password: $', 20 * SLOW)
     vm.console.send(password + '\n')
-    vm.console.expect(r'Login incorrect', 20 * SLOW)
+    # After the third wrong password the program ends, and its last line can get lost.
+    vm.console.expect(r'Login incorrect|login: $', 20 * SLOW)
 
 
 def ipv6_groups(vm):
