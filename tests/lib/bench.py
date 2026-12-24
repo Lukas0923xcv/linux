@@ -106,8 +106,7 @@ class Run:
         except Stop:
             pass
         finally:
-            vm.kill()
-            vm.network_down()
+            vm.close()
         return bench
 
     def save_journal(self, vm):
@@ -144,8 +143,7 @@ class Run:
         finally:
             if any(result['passed'] is False for result in bench.results):
                 self.save_journal(vm)
-            vm.kill()
-            vm.network_down()
+            vm.close()
         return bench
 
     def all(self, scenarios):

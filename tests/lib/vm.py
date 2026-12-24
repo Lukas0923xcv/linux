@@ -47,10 +47,11 @@ class VM:
                  firmware=OVMF_VARS):
         self.name, self.index, self.memory, self.cpu = name, index, memory, cpu
         self.settings, self.tpm, self.smbios = settings, tpm, list(smbios)
-        # The disk and everything else that is large goes away with the test container.
+        # The disk and everything else that is large goes away at the end of the scenario.
         self.logs = os.path.join(workdir, name)
         os.makedirs(self.logs)
-        self.dir = self.logs if KEEP_DISKS else tempfile.mkdtemp(prefix='gneis-')
+        self.temporary = None if KEEP_DISKS else tempfile.TemporaryDirectory(prefix='gneis-', ignore_cleanup_errors=True)
+        self.dir = self.temporary.name if self.temporary else self.logs
         self.disk = os.path.join(self.dir, 'disk.qcow2')
         self.make_disks(os.path.abspath(image))
         self.vars = os.path.join(self.dir, 'vars.fd')
@@ -270,6 +271,12 @@ class VM:
                 process.terminate()
                 process.wait()
         self.helpers = []
+
+    def close(self):
+        self.kill()
+        self.network_down()
+        if self.temporary:
+            self.temporary.cleanup()
 
     # Over the network --------------------------------------------------------
 
