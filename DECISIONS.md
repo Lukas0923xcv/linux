@@ -161,6 +161,15 @@ closed 18 security holes, two of them in net/http (CVE-2026-97047, CVE-2026-9704
 `go-version.inc` moves the compiler and the library to 1.26.12. Yocto's CVE check does
 not look into programs, so it would not have reported this.
 
+### Newest point release of OpenSSL
+
+Yocto 6.0.5 ships OpenSSL 3.5.9. On 01.12.2026, OpenSSL 3.5.10 closed 13 holes in it. All
+of them are in parts that no program here uses, such as QUIC, CMS and DANE, but the next
+one may be in the code that reads a certificate. Updates come through OpenSSL, and the
+modules nginx, postgresql and unbound answer strangers with it. Yocto follows only with its
+own next release, so `make release` moves this pin by itself. The branch 3.5 gets
+corrections until April 2030, as long as Yocto 6.0.
+
 ### Newest release of curl
 
 Yocto 6.0.5 ships curl 8.19.0 with patches for single holes. The CVE check of 23.12.2026
@@ -517,7 +526,8 @@ looks for the SBOM under the time of its own build. After a `make build` of the 
 ### Point releases only
 
 `scripts/update-pins` stays on the same long-term branches: Yocto 6.0, Linux 6.18, systemd
-259 and AppArmor 4.0. A new branch is a decision for a person, with a look at what changed.
+259, OpenSSL 3.5 and AppArmor 4.0. A new branch is a decision for a person, with a look at
+what changed.
 curl and unbound have no such branch and move to every new release of curl 8 and unbound 1.
 nginx moves to the newest stable release, because a stable series ends when the next one
 comes.

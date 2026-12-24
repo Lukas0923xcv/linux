@@ -168,6 +168,9 @@ firmware
 SERIES=20 recipe meta-gneis/recipes-kernel/intel-microcode/intel-microcode_git.bb PV SRCREV microcode- \
     https://github.com/intel/Intel-Linux-Processor-Microcode-Data-Files.git
 recipe meta-gneis/recipes-core/systemd/systemd-version.inc PV SRCREV v https://github.com/systemd/systemd.git
+new=$(highest https://github.com/openssl/openssl.git 'openssl-3.5.*' 'openssl-\(3\.5\.[0-9]*\)')
+archive meta-gneis/recipes-connectivity/openssl/openssl_%.bbappend PV:class-target "$new" \
+    "https://github.com/openssl/openssl/releases/download/openssl-$new/openssl-$new.tar.gz"
 # curl only repairs its newest release. The build compares the checksum with the archive on curl.se.
 new=$(highest https://github.com/curl/curl.git 'curl-8_*' 'curl-\([0-9_]*\)')
 archive meta-gneis/recipes-support/curl/curl_%.bbappend PV:class-target "$new" \
