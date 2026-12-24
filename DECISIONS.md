@@ -133,6 +133,14 @@ The configuration starts from `allnoconfig`: an option is off unless a file in
 `recipes-kernel/linux/files` turns it on. The build stops when an option from
 these files is missing in the final configuration.
 
+### No transparent huge pages
+
+With this feature the kernel gives programs pages of 2 MB. To have some ready, it keeps
+up to 34 MB free on a machine with more than 512 MB, and counts less of the file cache as
+available. The same idle VM showed 54 MB in use with 512 MB of memory and 119 MB with
+1 GB. No program here needs such pages, so the feature is off, and the VM with 1 GB
+shows 59 MB.
+
 ### Newest point release of systemd
 
 Yocto 6.0.5 ships systemd 259.5. The stable series was at 259.12 on 22.12.2026,

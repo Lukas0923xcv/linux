@@ -16,7 +16,6 @@
 /proc/sys/vm/overcommit_memory r,
 owner /proc/*/{cgroup,comm,cmdline,fd/,maps,mountinfo,stat,status} r,
 /sys/devices/system/cpu/{online,possible} r,
-/sys/kernel/mm/transparent_hugepage/hpage_pmd_size r,
 
 # Logging and telling systemd about the state of the service.
 network unix dgram,
