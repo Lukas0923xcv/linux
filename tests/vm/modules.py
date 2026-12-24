@@ -13,7 +13,8 @@ from bench import scenario
 from logs import certificate
 from vm import SLOW, sh
 
-MODULES = HEADLESS + 'UPDATE_URL=https://updates.gneis.test\n'
+# No update at night, because two changes at once are refused.
+MODULES = HEADLESS + 'UPDATE_URL=https://updates.gneis.test\nUPDATE=manual\n'
 # What the state of a system is made of, as commands that print one thing per line.
 STATE = {
     'files': r"find / \( -path /proc -o -path /sys -o -path /dev/pts \) -prune -o -print",

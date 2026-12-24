@@ -8,9 +8,9 @@ import re
 import tarfile
 import time
 
-from base import HEADLESS, check_confinement, over_ssh, page, reachable, serve, wait_for_port
+from base import check_confinement, over_ssh, page, reachable, serve, wait_for_port
 from bench import scenario
-from modules import certificates, check_removed, offer, snapshot, start_server, used_memory
+from modules import MODULES, certificates, check_removed, offer, snapshot, start_server, used_memory
 from vm import SLOW
 
 IMAGE = 'registry.gneis.test/web:1'
@@ -73,7 +73,7 @@ def publish_web(registry, greeting):
     }, ['/bin/busybox', 'httpd', '-f', '-p', '8080', '-h', '/www'])
 
 
-@scenario(start=False, settings=HEADLESS + 'UPDATE_URL=https://updates.gneis.test\n', memory=1024)
+@scenario(start=False, settings=MODULES, memory=1024)
 def podman(t):
     """podman: installed, a container by hand and one from Quadlet, restarted and removed."""
     vm, run = t.vm, over_ssh(t)
