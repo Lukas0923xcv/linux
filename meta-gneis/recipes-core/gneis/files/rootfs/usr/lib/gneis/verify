@@ -5,11 +5,18 @@
 set -eu
 export LC_ALL=C PATH=/usr/bin:/usr/sbin
 
+is_listed() { # FILE
+	# grep looks for each line of a name with line breaks, and one of them could be on
+	# the list.
+	case $1 in *[!0-9A-Za-z._-]*) return 1 ;; esac
+	[ ! -h "$1" ] && [ -f "$1" ] && grep -qxF -e "$(sha256sum "$1")" SHA256SUMS
+}
+
 cd /var/lib/gneis-fetch
 gpgv --keyring=/usr/lib/systemd/import-pubring.pgp SHA256SUMS.gpg SHA256SUMS
 for file in *; do
 	case $file in SHA256SUMS | SHA256SUMS.gpg) continue ;; esac
-	if [ -h "$file" ] || [ ! -f "$file" ] || ! grep -qxF -e "$(sha256sum "$file")" SHA256SUMS; then
+	if ! is_listed "$file"; then
 		echo "A downloaded file is not on the signed list: $file" >&2
 		exit 1
 	fi

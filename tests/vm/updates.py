@@ -91,6 +91,16 @@ def updates(t):
     with t.check('the same version is not installed again'):
         text = run('gneis update', 300)
         assert f'There is no newer version than {system.first}.' in text, text
+    with t.check('a downloaded file that is not on the signed list is refused, whatever its name is'):
+        # The first command keeps systemd from counting the starts.
+        verify = 'systemctl reset-failed gneis-verify.service; systemctl start gneis-verify.service'
+        run(verify, 60)
+        for make in ('name=example_99.raw; echo >$name', 'name=link; ln -s SHA256SUMS $name',
+                     r'''name=$(printf 'x\n%s' "$(head -n 1 SHA256SUMS)"); echo >"$name"'''):
+            text = run(f'cd /var/lib/gneis-fetch; {make}; chown -h gneis-fetch "$name"; '
+                       f'{verify} && echo accepted; rm "$name"', 60, check=False)
+            assert 'accepted' not in text, make
+        run(verify, 60)
 
     def refused(title, prepare, reason='the download failed'):
         with t.check(f'{title} is refused'):
