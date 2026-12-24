@@ -41,6 +41,7 @@ def sh(*command, check=True, **options):
 
 class VM:
     MACHINE = 'q35,smm=on'
+    CPU_OPTIONS = ''
     SECTOR = 512
 
     def __init__(self, name, index, workdir, image, settings=None, tpm=True, memory=512, cpu=None, smbios=(),
@@ -98,7 +99,7 @@ class VM:
         cpu = self.cpu or ('host' if KVM else 'max')
         command = [
             'qemu-system-x86_64', '-nodefaults', '-display', 'none', '-no-user-config', '-no-reboot',
-            '-machine', self.MACHINE, '-accel', 'kvm' if KVM else 'tcg,thread=multi', '-cpu', cpu,
+            '-machine', self.MACHINE, '-accel', 'kvm' if KVM else 'tcg,thread=multi', '-cpu', cpu + self.CPU_OPTIONS,
             '-smp', '2', '-m', str(self.memory), '-uuid', self.uuid, '-rtc', f'base={self.clock}',
             '-global', 'driver=cfi.pflash01,property=secure,value=on',
             '-drive', f'if=pflash,format=raw,unit=0,readonly=on,file={OVMF_CODE}',
@@ -331,8 +332,10 @@ class VM:
 
 class PhysicalMachine(VM):
     """A VM with the hardware of a physical machine: SATA disks, two network cards, only a USB
-    keyboard, and the stick with the installer."""
+    keyboard, and the stick with the installer. It hides that it is a VM, because the boot
+    loader only stores keys in the firmware by itself when it sees a VM."""
     MACHINE = 'q35,smm=on,i8042=off'
+    CPU_OPTIONS = ',hypervisor=off'
     CARD = 'e1000e'
 
     def make_disks(self, image):
@@ -350,7 +353,13 @@ class PhysicalMachine(VM):
             yield f'ide-hd,bus=ide.{number},drive=disk{number},model={model},serial={serial}'
 
     def hardware(self):
-        arguments = ['-device', f'{self.CARD},netdev=net,mac={self.mac}', '-device', 'igb,id=card2,mac=52:54:00:67:6f:01',
+        # The SMBIOS table about the firmware. That of QEMU has the bit for a virtual machine.
+        table = os.path.join(self.dir, 'smbios0')
+        with open(table, 'wb') as f:
+            f.write(struct.pack('<BBHBBHBBQ6B', 0, 24, 0, 1, 2, 0, 3, 0, 1 << 3, 0, 1 << 3, 1, 0, 255, 255) +
+                    b'Gneis tests\0' b'1.0\0' b'12/24/2026\0' b'\0')
+        arguments = ['-smbios', f'file={table}',
+                     '-device', f'{self.CARD},netdev=net,mac={self.mac}', '-device', 'igb,id=card2,mac=52:54:00:67:6f:01',
                      '-device', 'qemu-xhci', '-device', 'usb-kbd']
         for number, ((file, _, _), device) in enumerate(zip(self.disks, self.disk_devices())):
             arguments += ['-drive', f'if=none,id=disk{number},format=qcow2,file={file}', '-device', device]

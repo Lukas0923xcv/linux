@@ -1,14 +1,15 @@
 """The installer on the USB stick, and the system that it puts on a physical machine."""
 import os
 import re
+import shutil
 import time
 
 from base import HEADLESS, check_confinement, over_ssh, reachable, serve, wait_for_port
 from bench import scenario
-from disk import expect_no_start
+from disk import expect_emergency, expect_no_start
 from modules import certificates, offer, start_server, used_memory, write
 from updates import GOOD
-from vm import SLOW, NvmeMachine, PhysicalMachine, TestError, sh
+from vm import OVMF_VARS, SLOW, NvmeMachine, PhysicalMachine, TestError, sh
 
 PROMPT = r'Type the serial number of the disk to erase: $'
 SETTINGS = HEADLESS + 'INTERFACE={mac}\nROOT_PASSWORD={password}\nUPDATE_URL=https://updates.gneis.test\nUPDATE=manual\n'
@@ -37,6 +38,17 @@ def refused(vm, *serials):
         vm.console.send(serial + '\n')
         shown = vm.console.expect(PROMPT, 30 * SLOW).string
         assert 'Nothing was changed: no disk has this serial number.' in shown, shown
+
+
+def install_keys(vm, lines):
+    """Chooses the last of so many lines in the menu of the boot loader, which stores the keys in the
+    firmware. On a physical machine it warns before that and leaves 15 seconds to think."""
+    for key in ['\x1b[B'] * (lines - 1) + ['\r']:
+        time.sleep(1 * SLOW)
+        vm.console.send(key)
+    vm.console.expect(r'might soft-brick your machine!\s+Enrolling in 15s, press any key to abort\.', 10 * SLOW)
+    vm.console.expect(r'Custom Secure Boot keys successfully enrolled', 60 * SLOW)
+    vm.wait_stopped(30)
 
 
 def check_system(t, run):
@@ -161,6 +173,29 @@ def installer_nvme(t):
     with t.check('/var uses the rest of the disk'):
         size = int(run("df -k /var | awk 'NR == 2 { print $2 }'"))
         assert size > 6 * 1024 * 1024, f'{size} kB'
+    run('systemctl poweroff', check=False)
+    vm.wait_stopped(120)
+
+    # A firmware that has lost the keys, after a new battery for example. New keys take the same way.
+    shutil.copyfile(OVMF_VARS, vm.vars)
+    vm.start()
+    with t.check('without keys in the firmware it opens no disk and says what to do', needed=True):
+        expect_emergency(vm, 'choose "Enroll Secure Boot keys: auto"')
+    vm.kill()
+    vm.start()
+    with t.check('with the space bar held down, the menu of the disk installs them', needed=True):
+        while True:
+            vm.console.send(' ')
+            try:
+                vm.console.expect(r'Enroll Secure Boot keys: auto', 0.05)
+                break
+            except TestError:
+                assert not vm.console.closed and 'Gneis could not start' not in vm.console.text, vm.console.text[-1500:]
+        install_keys(vm, 2)
+    vm.start()
+    with t.check('with the same keys as before, the TPM opens the disk again', needed=True):
+        vm.login(t.run.password, 180)
+        assert 'Unlocked by the TPM' in vm.run('gneis disk')
 
 
 @scenario(machine=PhysicalMachine, start=False, settings=SETTINGS, memory=1024, firmware='/usr/share/OVMF/OVMF_VARS_4M.fd')
@@ -181,11 +216,7 @@ def installer_refusals(t):
     vm.restart(90)
     with t.check('the menu of the stick installs the keys', needed=True):
         vm.console.expect(r'Enroll Secure Boot keys: auto', 60 * SLOW)
-        for key in ('\x1b[B', '\x1b[B', '\r'):  # the last of three lines
-            vm.console.send(key)
-            time.sleep(1 * SLOW)
-        vm.console.expect(r'Custom Secure Boot keys successfully enrolled', 60 * SLOW)
-        vm.wait_stopped(30)
+        install_keys(vm, 3)
     for title, text, reason in (
             ('without gneis.conf it installs nothing', None, 'gneis.conf is missing'),
             ('nor with a mistake in it', good.replace('SSH=on', 'SSH=yes'), 'SSH must be on or off'),
