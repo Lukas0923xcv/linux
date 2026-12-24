@@ -46,6 +46,9 @@ table inet gneis {
 		ct state invalid counter drop
 		ct state { established, related } accept
 		icmpv6 type { nd-neighbor-solicit, nd-neighbor-advert, nd-router-advert } ip6 hoplimit 255 accept
+		# Many switches ask who listens to which IPv6 group, and stop sending packets to
+		# those that do not answer. Then no other machine finds the address of this one.
+		icmpv6 type mld-listener-query ip6 saddr fe80::/10 ip6 hoplimit 1 accept
 		ip6 saddr fe80::/10 udp sport 547 udp dport 546 accept
 		jump services
 		jump port_in
