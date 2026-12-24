@@ -34,7 +34,8 @@ VOLATILE = re.compile(
     r'|/var/(log/|lib/(systemd/|gneis/ssh|gneis/update-checked$|private$|gneis-fetch$|gneis/modules$)|tmp/)|/tmp/|/run/gneis/fetch'
     r'|^fs/\S*(-nr|-state)|^fs/(epoll|binfmt)|^kernel/(random|ns_last_pid|pty|tainted|hostname)|^net/netfilter/nf_conntrack_(count|max|buckets)'
     # A random number, and limits that the kernel takes from the free RAM at the start.
-    r'|^net/ipv4/(tcp_fastopen_key|tcp_[rw]?mem|udp_mem) |^vm/(user_reserve|min_free)_kbytes '
+    r'|^net/ipv4/(tcp_fastopen_key|tcp_[rw]?mem|udp_mem|inet_peer_threshold) |^vm/(user_reserve|min_free)_kbytes '
+    r'|^kernel/threads-max |^user/max_(?!user_)[a-z]+_namespaces |^(fs/inotify|user)/max_(user|inotify)_watches '
     r'|session-|sshd|run-|systemd-(tmpfiles-clean|journal)|gneis(-|\\x2d)(fetch|update|verify)|/dev/|\.device |-sh|^\S*(cat|tr|find|ps|sh) ')
 # What a module leaves until the next restart, all of it without any effect: empty
 # directories, units that ran once, the slices that systemd made for its units, and
