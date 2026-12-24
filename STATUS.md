@@ -1,6 +1,6 @@
 # Status
 
-Last change: 23.12.2026
+Last change: 24.12.2026
 
 | Stage | State | Commit |
 |---|---|---|
@@ -11,80 +11,101 @@ Last change: 23.12.2026
 | 5 Updates and rollback | finished | `684b4fc` |
 | 6 Remaining modules | finished | `990f277` |
 | 7 `metal` profile and installer | finished | `a5b1982` |
-| 8 Full test run and docs | open | |
+| 8 Full test run and docs | finished | |
 
 The tags `stage-1` and so on are missing on GitHub, because the environment of
 these builds may push branches only. They belong on the commits in the table.
 
 ## Test results
 
-Stages 5 to 7 were built and tested together. The images of these tests had the updates,
-all modules and the parts for physical machines in them.
+One run of `make release`, with the newest pins, built the images and ran all tests on them.
+Only `make parse` ran after it:
 
 | Test | Result | Date |
 |---|---|---|
-| `make build`: every package, program, service and kernel option of the images and modules passes `check-image` | pass | 23.12.2026 |
-| `make test`: all 25 scenarios, 304 checks pass, 1 skipped | pass | 23.12.2026 |
-| The same input assembled twice gives the same images and modules, bit for bit | pass | 23.12.2026 |
-| The `vm` image, its kernel, boot loader and kernel modules, built again in another directory: no difference | pass | 23.12.2026 |
-| Yocto's CVE check of all images and modules with the databases of 23.12.2026: the only open hole with a score of 9.0 or more is in `cve-exceptions` | pass | 23.12.2026 |
-| `make lint` | pass | 23.12.2026 |
-| `make test-host`: secret scan, force push, 254 cases for the settings parser, 28 for updates, CVE report | pass | 23.12.2026 |
-| `make parse`: no recipe of the layers fails | pass | 23.12.2026 |
-
-The scenarios ran in seven runs on four builds of the same day. Whatever changed between
-these builds was tested again afterwards. Stage 8 repeats all of them on one build.
+| Every package, program, service and kernel option of the images and modules passes `check-image` | pass | 24.12.2026 |
+| Yocto's CVE check of all images and modules with the databases of 23.12.2026: the only open hole with a score of 9.0 or more is in `cve-exceptions` | pass | 24.12.2026 |
+| `make test`: all 25 scenarios, 316 checks pass, 1 skipped | pass | 24.12.2026 |
+| `make lint` | pass | 24.12.2026 |
+| `make test-host`: secret scan, force push, 254 cases for the settings parser, 28 for updates, CVE report | pass | 24.12.2026 |
+| `make parse`: no recipe of the layers fails | pass | 24.12.2026 |
 
 The skipped check is the TCP port scan over IPv6, because the test machine has no
 IPv6. The same machine has no KVM either, so QEMU emulated the processor.
 
+Tried by hand, because it takes more than one build:
+
+| Test | Result | Date |
+|---|---|---|
+| New signing keys, the way `README.md` describes it: a VM takes both releases, and one that was forgotten stays on the version before | pass | 23.12.2026 |
+| A new module, made with the guide in `README.md` | pass | 23.12.2026 |
+| A module file with one changed byte, tried for each of its blocks: the system refuses every one | pass | 23.12.2026 |
+| The same input assembled again gives the same images and modules, bit for bit | pass | 24.12.2026 |
+| Everything compiled again in another directory: the three kernels, the boot loader and 2226 of the 2267 packages are the same. The module `k3s` and the images are not compared yet | pass so far | 24.12.2026 |
+| Podman without root in the place of Docker: `make keys` and the scenario `console` | pass | 23.12.2026 |
+
 ## Measured sizes of the `vm` image
 
-| | Stage 1 | Stage 2 | Stage 3 | Stage 4 | Stages 5 to 7 | Target |
-|---|---|---|---|---|---|---|
-| Disk image, raw | 89.0 MB | 90.0 MB | 90.0 MB | 90.0 MB | 90.0 MB | under 150 MB |
-| Disk image, qcow2 | 21.3 MB | 21.4 MB | 21.6 MB | 22.6 MB | 22.6 MB | |
-| Root file system, compressed | 13.9 MB | 14.8 MB | 15.0 MB | 16.0 MB | 16.1 MB | |
-| Boot image (kernel) | 6.1 MB | 6.1 MB | 6.1 MB | 6.1 MB | 6.1 MB | |
-| RAM in use when idle | 53 MB | 51 MB | 53 MB | 54 MB | 54 MB | under 100 MB |
+| | Stage 1 | Stage 2 | Stage 3 | Stage 4 | Stages 5 to 7 | Stage 8 | Target |
+|---|---|---|---|---|---|---|---|
+| Disk image, raw | 89.0 MB | 90.0 MB | 90.0 MB | 90.0 MB | 90.0 MB | 90.0 MB | under 150 MB |
+| Disk image, qcow2 | 21.3 MB | 21.4 MB | 21.6 MB | 22.6 MB | 22.6 MB | 22.6 MB | |
+| Root file system, compressed | 13.9 MB | 14.8 MB | 15.0 MB | 16.0 MB | 16.1 MB | 16.1 MB | |
+| Boot image (kernel) | 6.1 MB | 6.1 MB | 6.1 MB | 6.1 MB | 6.1 MB | 6.1 MB | |
+| RAM in use when idle | 53 MB | 51 MB | 53 MB | 54 MB | 54 MB | 55 MB | under 100 MB |
 
 One MB is 1024 × 1024 bytes. At the first start the system adds a second pair of root
 partitions (49 MB) for updates, and `/var` takes the rest of the disk.
 
-The RAM is that of a VM with 512 MB. With 1 GB it was 119 MB. Above 512 MB the kernel keeps
-33 MB free, so that it can make huge pages of 2 MB, and counts less of the file cache as
-available. Stage 8 turns huge pages off.
+The RAM is that of a VM with 512 MB. With 1 GB it is 59 MB. Before stage 8 it was 119 MB
+there, because the kernel kept memory free for huge pages of 2 MB, which are off now.
 
 | Module | Size of the file | More RAM in use |
 |---|---|---|
-| `docker` | 52.7 MB | 54 MB without a container |
-| `k3s` | 91.4 MB | 415 MB with its own pods |
-| `nginx` | 1.7 MB | 9 MB |
-| `podman` | 24.4 MB | the whole system has 129 MB in use without a container |
-| `postgresql` | 8.3 MB | 40 MB |
-| `unbound` | 1.6 MB | 6 MB |
-| `wireguard` | 1.4 MB | 5 MB |
+| `docker` | 52.7 MB | 58 MB without a container |
+| `k3s` | 91.4 MB | 374 MB with its own pods |
+| `nginx` | 1.7 MB | 7 MB |
+| `podman` | 24.4 MB | 16 MB without a container |
+| `postgresql` | 8.3 MB | 45 MB |
+| `unbound` | 1.6 MB | 5 MB |
+| `wireguard` | 1.4 MB | 2 MB |
 | `example`, only for the tests | 1.1 MB | |
 
 ## Measured sizes for physical machines
 
 | | |
 |---|---|
-| Image of the USB stick, raw | 96.6 MB |
+| Image of the USB stick, raw | 96.5 MB |
 | Root file system, compressed | 19.1 MB |
-| Boot image (kernel and microcode) | 20.0 MB |
-| RAM in use when idle | 122 MB of 1 GB, see above |
+| Boot image (kernel and microcode) | 19.9 MB |
+| RAM in use when idle, with 1 GB | 64 MB |
+
+## Open vulnerabilities
+
+The CVE report of this release has 122 open entries, from databases of 23.12.2026. One is
+critical and has a line in `cve-exceptions`: it is in the applet `tftpd` of busybox, which is
+not built. I read the other 65 that are not about Linux, and each one is about code that is
+not built or a situation that Gneis does not have, such as setuid programs, GSSAPI, rare
+character sets or the swarm mode of Docker.
+
+56 entries are for Linux: 12 high, 10 medium and 34 that nobody has rated yet. The CVE List
+names no fix in the series 6.18 for any of them. I compared them with the configuration of the
+kernels: 20 are in parts that are not built, 5 need a situation that Gneis does not have, 3
+are stopped by the firewall, and 15 need the right to load BPF programs, which only root has.
+The other 13 need a program that already runs on the machine, the host of the VM, or a network
+card with the driver `ice` or `mlx5`.
 
 ## Next step
 
-Stage 8: one run of `make release` with the newest pins and all tests, the way to new signing
-keys, and a second build in another place to compare the files.
+The owner makes the keys and the first release on their own PC, with `make keys` and
+`make release`. The images of this test run were signed with keys that nobody should trust.
 
 ## Known problems
 
 - The images have not run on a Proxmox host or on a physical machine, only in plain QEMU
-  with the same virtual hardware.
-- `make release` has not run as a whole yet, only its steps one by one.
-- The way to new signing keys has not been tried on a machine.
+  with the same virtual hardware. The tests have never run with KVM, where their time limits
+  are a quarter as long.
+- All builds ran with Docker. With Podman (rootless, 4.9.3) only `make keys` and one test
+  scenario were tried.
 - The licence of the project is open. The own recipes say `CLOSED` until the owner
   chooses one.
