@@ -54,11 +54,12 @@ assemble() {
     scripts/container test bash -c '
         qemu-img convert -f raw -O qcow2 -c "$1.raw" "$1.qcow2" &&
         qemu-img resize -q "$1.qcow2" 8G' resize "$image"
-    # The tests need a newer version, and one after that which does not work.
-    scripts/container sign scripts/assemble --keys /keys --input "$input" --output /work/images/test \
-        --test-version 99.0.0 --compression zstd,level=3
-    scripts/container sign scripts/assemble --keys /keys --input "$input" --output /work/images/broken \
-        --test-version 99.0.1 --test-failure gneis-power.service --compression zstd,level=3
+    # The tests need a newer version, and one after that which does not work. Like a real
+    # update server, both directories also have the version before.
+    local options=(--keys /keys --input "$input" --earlier /work/images/server --compression "zstd,level=3")
+    scripts/container sign scripts/assemble "${options[@]}" --output /work/images/test --test-version 99.0.0
+    scripts/container sign scripts/assemble "${options[@]}" --output /work/images/broken --test-version 99.0.1 \
+        --test-failure gneis-power.service
     ls -l "$work/images/gneis-"*"-$version".* "$work/images/server"
 }
 

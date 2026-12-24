@@ -12,9 +12,9 @@ from vm import SLOW, TestError, sh
 
 SETTINGS = HEADLESS + 'UPDATE_URL=https://updates.gneis.test\n'
 # scripts/build makes these two. The directory "test" has the first one, "broken" the
-# other one, in which gneis-power.service fails.
+# other one, in which gneis-power.service fails. Both also have the version of the VM.
 GOOD, BROKEN = '99.0.0', '99.0.1'
-ROOT, BOOT_IMAGE = r'gneis-vm_.*\.root\.raw', r'gneis-vm_.*\.efi'
+ROOT, BOOT_IMAGE = r'gneis-vm_99.*\.root\.raw', r'gneis-vm_99.*\.efi'
 NIGHT, DAY = 2.5, 12  # o'clock in UTC, which is one or two hours less than in Zurich
 
 
@@ -81,7 +81,11 @@ def updates(t):
     """A new version is refused if anything was changed, installed, started and left again."""
     system = System(t)
     vm, run = t.vm, system.run
-    run('gneis module add --yes example', 120)
+    offer(t, 'test')
+    with t.check('a module comes in the version of the system, although the server has a newer one', needed=True):
+        run('gneis module add --yes example', 120)
+        assert run('ls /var/lib/gneis/modules').strip() == f'example_{system.first}.raw'
+    offer(t)
     run(f'gneis port open 8080/tcp --from {vm.subnet}')
 
     with t.check('the same version is not installed again'):
@@ -123,7 +127,7 @@ def updates(t):
     refused('a changed list of files', list_with_new_digest)
     refused('a list of files with the signature of somebody else', list_from_a_stranger)
     refused('a list of files without a signature', without(r'SHA256SUMS\.gpg'))
-    refused('a version for which an installed module is missing', without(r'example_.*'), 'the server does not have all modules')
+    refused('a version for which an installed module is missing', without(r'example_99.*'), 'the server does not have all modules')
 
     offer(t, 'test')
     with t.check('"gneis update" installs a new version', needed=True):

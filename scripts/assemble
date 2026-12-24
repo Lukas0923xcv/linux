@@ -155,17 +155,6 @@ def tree_size(size):
     return total * 4096
 
 
-def replace(directory, name, source):
-    """Copies a file whose name has the version and the root hash. A new build of the
-    same version takes the place of the last one, which had another root hash."""
-    target = os.path.join(directory, name)
-    start, _, rest = name.rpartition('_')
-    for old in glob.glob(os.path.join(glob.escape(directory), f'{start}_*.{rest.partition(".")[2]}')):
-        os.rename(old, target)
-    shutil.copyfile(source, target)
-    return target
-
-
 @dataclasses.dataclass
 class System:
     """A bootable system of one profile, as files."""
@@ -412,6 +401,7 @@ def main():
     parser.add_argument('--keys', required=True)
     parser.add_argument('--tools', help='directory to use in place of gneis-tools.tar')
     parser.add_argument('--compression', default='zstd,level=19', help='for the file systems')
+    parser.add_argument('--earlier', help='a directory for the server whose files this one gets as well')
     parser.add_argument('--test-version', help='only make the files for the server, as this version')
     parser.add_argument('--test-failure', help='a service that fails in the test version')
     options = parser.parse_args()
@@ -422,15 +412,22 @@ def main():
     build = Assembler(options, tempfile.mkdtemp(prefix='assemble-'))
     server = os.path.join(os.path.abspath(options.output), 'server')
     os.makedirs(server, exist_ok=True)
+    # From the last build. Their names have its version and its root hashes.
+    for name in os.listdir(server):
+        os.remove(os.path.join(server, name))
+    for name in os.listdir(options.earlier) if options.earlier else ():
+        if not name.startswith('SHA256SUMS'):
+            os.link(os.path.join(options.earlier, name), os.path.join(server, name))
     systems = [build.installed_system(profile) for profile in ('vm', 'metal')]
     files = []
     for system in systems:
         # systemd-sysupdate leaves out the dashes when it writes a UUID into the name of a
         # downloaded file, and the names on the signed list have to be the same.
         label = f'gneis-{system.profile}_{build.version}'
-        files += [replace(server, f'{label}_{system.root_uuid.replace("-", "")}.root.raw', system.root),
-                  replace(server, f'{label}_{system.tree_uuid.replace("-", "")}.verity.raw', system.tree),
-                  shutil.copyfile(system.boot_image, os.path.join(server, f'{label}.efi'))]
+        for source, end in ((system.root, f'_{system.root_uuid.replace("-", "")}.root.raw'),
+                            (system.tree, f'_{system.tree_uuid.replace("-", "")}.verity.raw'),
+                            (system.boot_image, '.efi')):
+            files.append(shutil.copyfile(source, os.path.join(server, label + end)))
     if not options.test_version:
         for name, disk in (('vm', build.disk(systems[0])), ('installer', build.stick(systems[1]))):
             files.append(shutil.copyfile(disk, os.path.join(options.output, f'gneis-{name}-{build.version}.raw')))
