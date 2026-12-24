@@ -147,7 +147,7 @@ def podman(t):
         assert 'denied' in run('podman exec web /notes/busybox true 2>&1 || :', 60)
     with t.check('a health check runs'):
         run(f"podman run -d --init --name checked --health-interval 2s --health-cmd 'CMD /bin/busybox test -f /www/index.html' {IMAGE}", 120)
-        for _ in range(20):
+        for _ in range(20 * SLOW):
             if 'healthy' == run('podman inspect --format "{{.State.Health.Status}}" checked', 60).strip():
                 break
             time.sleep(1)
