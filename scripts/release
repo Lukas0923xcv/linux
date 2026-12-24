@@ -49,6 +49,9 @@ if [[ $(printf '%s\n' "$old" "$version" | sort -V | tail -1) != "$version" ]]; t
     exit 1
 fi
 
+# The commit at the end needs a name. git says here what is missing, not after the tests.
+git var GIT_COMMITTER_IDENT >/dev/null
+
 step "Pins"
 [[ ${UPDATE:-yes} == no ]] || scripts/update-pins
 sed -i "s/^DISTRO_VERSION = .*/DISTRO_VERSION = \"$version\"/" "$distro"
