@@ -1,5 +1,6 @@
 """The module postgresql: a database for another machine, over TLS and with a password."""
 import os
+import re
 
 from base import reachable, wait_for_port
 from bench import scenario
@@ -40,6 +41,19 @@ def postgresql(t):
         wait_for_port(vm, 5432, 30)
         with t.check('a client makes a table'):
             client('create table notes (text text)')
+        with t.check('it leaves the files of an older major version alone, and the data can be moved as README.md says'):
+            data = '/var/lib/postgresql'
+            version = int(run(f'ls {data}'))
+            run('pg_dumpall -U postgres >/var/lib/all.sql', 60)
+            run('systemctl stop postgresql', 60)
+            run(f'mv {data}/{version} {data}/{version - 1} && echo {version - 1} >{data}/{version - 1}/PG_VERSION')
+            assert 'it runs' not in run('systemctl start postgresql && echo it runs || :', 60)
+            assert f'has the data of version {version - 1}' in run('journalctl --boot --output=cat --unit=postgresql-setup')
+            run(f'mv {data}/{version - 1} {data}-{version - 1}')
+            run('systemctl start postgresql', 60)
+            text = run('psql -U postgres -f /var/lib/all.sql 2>&1', 60)
+            assert re.findall('ERROR: .*', text) == ['ERROR:  role "postgres" already exists'], text
+            run(f'rm -r {data}-{version - 1} /var/lib/all.sql')
 
     def works(run):
         with t.check('a client writes and reads over TLS'):
