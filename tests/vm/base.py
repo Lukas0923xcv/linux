@@ -68,12 +68,16 @@ def check_confinement(run, programs=None, refused=None):
     log = run("journalctl -b -k -o cat --no-pager | grep 'apparmor=\"DENIED\"' | grep -v 'change_profile.*name=\"systemd\"' || :")
     log = '\n'.join(line for line in log.splitlines() if not refused or not re.search(refused, line))
     assert not log.strip(), log
+    # A program gets its label before its command line. Read the other way round, a service that
+    # starts at this moment would seem to have no profile.
     unconfined = run("""for i in /proc/[0-9]*; do
-        read -r label <$i/attr/apparmor/current && [ -e $i/exe ] || continue
-        echo "$label $(tr '\\0' ' ' <$i/cmdline)"
+        [ -e $i/exe ] && command=$(tr '\\0' ' ' <$i/cmdline) && read -r label <$i/attr/apparmor/current || continue
+        echo "$label $command"
     done 2>/dev/null | grep '^unconfined'""")
-    # The rest is PID 1, sshd until it starts the shell, and what an admin does.
-    allowed = r'unconfined (/sbin/init|/usr/lib/systemd/systemd |/usr/sbin/(getty|sshd)|sshd|login|-?sh|tr|grep)\b'
+    # The rest is PID 1, a service that it is about to start, with its name in brackets, sshd
+    # until it starts the shell, and what an admin does.
+    allowed = (r'unconfined (\(\S+\)|(/sbin/init|/usr/lib/systemd/systemd(-executor)?(?= )|'
+               r'/usr/sbin/(getty|sshd)|sshd|login|-?sh|tr|grep)\b)')
     others = [line for line in unconfined.splitlines()
               if not re.match(allowed, line) and not (programs and re.match(f'unconfined {programs} ', line))]
     assert not others, '\n'.join(others)
