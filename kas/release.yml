@@ -12,3 +12,5 @@ local_conf_header:
     SRCREV:pn-sbom-cve-check-update-nvd-native = "${AUTOREV}"
     # scripts/check-cves reads the reports.
     SBOM_CVE_CHECK_SHOW_WARNINGS = "0"
+    # Each check takes 1.1 GB of memory.
+    do_sbom_cve_check[number_threads] = "2"
